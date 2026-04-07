@@ -106,7 +106,7 @@ export async function GET(request: NextRequest) {
     const cityFilter = searchParams.get('city') || '';
     const locationMode = searchParams.get('locationMode') || 'nearby'; // 'nearby', 'global', 'city'
     const skillType = searchParams.get('skillType') || 'both'; // 'teach', 'learn', 'both'
-    const sortBy = searchParams.get('sortBy') || 'matchScore'; // 'distance', 'matchScore', 'recent'
+    const sortBy = searchParams.get('sortBy') || 'matchScore'; // 'distance', 'matchScore', 'recent', 'aura'
     const excludeLiked = searchParams.get('excludeLiked') !== 'false'; // default true
 
     // Get current user with their skills and likes
@@ -125,6 +125,16 @@ export async function GET(request: NextRequest) {
         { status: 404 }
       );
     }
+
+    // Get blocked user IDs (both directions)
+    const [blocksAsBlocker, blocksAsBlocked] = await Promise.all([
+      db.block.findMany({ where: { blockerId: userId } }),
+      db.block.findMany({ where: { blockedId: userId } }),
+    ]);
+    const blockedUserIds = new Set([
+      ...blocksAsBlocker.map((b: any) => b.blockedId),
+      ...blocksAsBlocked.map((b: any) => b.blockerId),
+    ]);
 
     // Get IDs of users already liked
     const likedUserIds = currentUser.likesGiven.map((match) => match.likeeId);
@@ -148,28 +158,12 @@ export async function GET(request: NextRequest) {
       whereConditions.city = { contains: cityFilter, mode: 'insensitive' };
     }
 
-    // Skill filtering with skillType
-    if (skillFilter.length > 0) {
-      const skillConditions: any[] = [];
-      
-      if (skillType === 'teach' || skillType === 'both') {
-        skillConditions.push({
-          teachSkills: { some: { skill: { name: { in: skillFilter } } } }
-        });
-      }
-      
-      if (skillType === 'learn' || skillType === 'both') {
-        skillConditions.push({
-          learnSkills: { some: { skill: { name: { in: skillFilter } } } }
-        });
-      }
+    // Skill filtering with skillType - use raw SQL subquery for better performance
+    // Note: Full SQL filtering for skills requires complex JOINs which may vary by database
+    // For now, we'll fetch users and do skill filtering in memory
+    // In production, consider using a raw SQL query with JOINs
 
-      if (skillConditions.length > 0) {
-        whereConditions.OR = skillConditions;
-      }
-    }
-
-    // Fetch all potential matches
+    // Fetch potential matches with basic filtering
     const allUsers = await db.user.findMany({
       where: whereConditions,
       include: {
@@ -178,8 +172,29 @@ export async function GET(request: NextRequest) {
       },
     });
 
+    // Filter out blocked users
+    let filteredUsers = allUsers.filter((user: any) => !blockedUserIds.has(user.id));
+    // Apply skill filtering in JavaScript (for complex skill matching)
+    if (skillFilter.length > 0) {
+      filteredUsers = filteredUsers.filter(user => {
+        const userTeachSkills = user.teachSkills.map(ts => ts.skill.name);
+        const userLearnSkills = user.learnSkills.map(ls => ls.skill.name);
+        
+        if (skillType === 'teach') {
+          return skillFilter.some(skill => userTeachSkills.includes(skill));
+        } else if (skillType === 'learn') {
+          return skillFilter.some(skill => userLearnSkills.includes(skill));
+        } else {
+          // Both - user must have at least one matching skill in either direction
+          return skillFilter.some(skill => 
+            userTeachSkills.includes(skill) || userLearnSkills.includes(skill)
+          );
+        }
+      });
+    }
+
     // Filter by distance and calculate match scores
-    const usersWithDistance = allUsers
+    const usersWithDistance = filteredUsers
       .map((user) => {
         let distance = 0;
 
@@ -208,6 +223,14 @@ export async function GET(request: NextRequest) {
           matchLearnSkills
         );
 
+        // Aura bonus: high-aura users get a match score boost
+        const auraPoints = user.auraPoints || 0;
+        const auraBonus = Math.min(Math.floor(auraPoints / 50), 10); // Up to +10% for 500+ aura
+        const boostedMatchScore = Math.min(matchScore + auraBonus, 99);
+
+        // Determine if user is "featured" (top aura tier)
+        const isFeatured = auraPoints >= 200;
+
         return {
           ...user,
           password: undefined,
@@ -215,7 +238,8 @@ export async function GET(request: NextRequest) {
           refreshTokens: undefined,
           distance: Math.round(distance * 10) / 10,
           hasLocation: !!(user.latitude && user.longitude),
-          matchScore,
+          matchScore: boostedMatchScore,
+          isFeatured,
         };
       })
       // Filter by radius for 'nearby' mode
@@ -244,8 +268,14 @@ export async function GET(request: NextRequest) {
             return a.distance - b.distance;
           case 'recent':
             return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+          case 'aura':
+            // Sort by aura points descending, featured users first
+            return (b.auraPoints || 0) - (a.auraPoints || 0);
           case 'matchScore':
           default:
+            // Featured users get priority, then sort by match score
+            if (a.isFeatured && !b.isFeatured) return -1;
+            if (!a.isFeatured && b.isFeatured) return 1;
             return b.matchScore - a.matchScore;
         }
       });

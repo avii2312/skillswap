@@ -1,0 +1,124 @@
+Step-by-Step Deployment
+1. Prepare cPanel
+Login to cPanel and go to "Setup Node.js App"
+Click "Create Application"
+Node.js version: 18.x or 20.x
+Application mode: Production
+Application root: seekho (or wherever you'll upload)
+Application URL: your domain
+Application startup file: server.js
+Note the port number cPanel assigns (e.g., 3000)
+Click Create
+2. Create MySQL Database
+Go to cPanel > MySQL Databases
+Create database: youruser_seekho
+Create user: youruser_seekhodb with a strong password
+Add user to database with ALL PRIVILEGES
+Go to phpMyAdmin and import seekho.sql
+3. Upload Project
+Option A — Git (recommended):
+
+
+# SSH into cPanel terminal
+cd ~/seekho
+git clone https://github.com/your-repo/skillswap.git .
+Option B — File Manager:
+
+Zip the project (excluding node_modules, .next, .git)
+Upload zip via cPanel File Manager to the app root
+Extract it
+4. Configure Environment
+
+# SSH into cPanel terminal
+cd ~/seekho
+
+# Copy the template and edit
+cp .env.production .env
+nano .env
+Fill in these critical values:
+
+
+NEXT_PUBLIC_SITE_URL="https://yourdomain.com"
+NEXT_PUBLIC_API_URL="https://yourdomain.com/api"
+FRONTEND_URL="https://yourdomain.com"
+
+DB_HOST=localhost
+DB_USER=youruser_seekhodb
+DB_PASSWORD=your_actual_password
+DB_NAME=youruser_seekho
+
+# Generate each with: openssl rand -base64 32
+JWT_ACCESS_SECRET="..."
+JWT_REFRESH_SECRET="..."
+NEXTAUTH_SECRET="..."
+SESSION_SECRET="..."
+
+ALLOWED_ORIGINS="https://yourdomain.com"
+5. Build & Deploy
+
+# Run the deploy script
+bash deploy.sh
+Or manually:
+
+
+npm install
+npm run build
+mkdir -p logs
+6. Configure .htaccess
+The .htaccess is in public/ — it needs to be in your domain's document root. Typically cPanel maps ~/public_html to your domain:
+
+
+# Copy .htaccess to document root
+cp ~/seekho/public/.htaccess ~/public_html/.htaccess
+Edit the port in .htaccess if cPanel assigned something other than 3000:
+
+
+RewriteRule ^(.*)$ http://127.0.0.1:YOUR_PORT/$1 [P,L]
+7. Start the App
+Option A — cPanel UI:
+Go to "Setup Node.js App" > click "Restart"
+
+Option B — PM2 (SSH):
+
+
+cd ~/seekho
+pm2 start ecosystem.config.js --env production
+pm2 save
+pm2 startup   # auto-restart on server reboot
+Option C — Manual:
+
+
+NODE_ENV=production node server.js &
+8. Seed Initial Data (one-time)
+
+# Edit .env — set ALLOW_SEED=true temporarily
+nano .env
+
+# Seed the database
+curl -X POST https://yourdomain.com/api/seed
+
+# Set ALLOW_SEED=false again!
+nano .env
+9. Update robots.txt Sitemap URL
+Edit public/robots.txt — replace seekho.com with your actual domain:
+
+
+Sitemap: https://yourdomain.com/sitemap.xml
+Also update NEXT_PUBLIC_SITE_URL in .env — the sitemap uses this.
+
+SEO Checklist
+/sitemap.xml — auto-generated, lists all public routes
+/robots.txt — allows crawlers, blocks private routes, points to sitemap
+/opengraph-image — auto-generated branded OG image for social shares
+/manifest.json — PWA manifest for "Add to Home Screen"
+Meta tags: title template, description, keywords, OG, Twitter card, canonical URL
+Security headers: HSTS, X-Frame-Options, CSP via .htaccess
+Gzip compression and browser caching via .htaccess
+Troubleshooting
+Issue	Fix
+503 error	App isn't running — check PM2 logs: pm2 logs seekho
+500 error	Check ~/seekho/logs/pm2-error.log or Node console
+DB connection error	Verify DB_USER/DB_PASSWORD in .env match cPanel MySQL
+Blank page	Build may be stale — run npm run build again
+.htaccess not working	Enable mod_rewrite and mod_proxy in Apache (ask host)
+Port conflict	Change PORT in .env and update .htaccess proxy line

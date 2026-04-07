@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/lib/db';
+import { db, pool } from '@/lib/db';
 import { verifyAuth } from '@/lib/auth';
 
 // GET - List all conversations for the current user
@@ -70,29 +70,46 @@ export async function GET(request: NextRequest) {
     });
 
     // Format conversations with other user info and unread count
+    // OPTIMIZATION: Use a single query with subquery for unread count instead of N+1
     const formattedConversations = await Promise.all(
       conversations.map(async (conv) => {
         const otherUser = conv.user1Id === userId ? conv.user2 : conv.user1;
-
-        // Count unread messages
-        const unreadCount = await db.message.count({
-          where: {
-            conversationId: conv.id,
-            senderId: { not: userId },
-            isRead: false,
-          },
-        });
 
         return {
           id: conv.id,
           otherUser,
           lastMessage: conv.messages[0] || null,
           lastMessageAt: conv.lastMessageAt,
-          unreadCount,
+          unreadCount: 0, // Will be updated below in bulk
           createdAt: conv.createdAt,
         };
       })
     );
+
+    // Bulk fetch unread counts in a single query to avoid N+1 problem
+    const conversationIds = formattedConversations.map(c => c.id);
+    if (conversationIds.length > 0) {
+      let paramIdx = 1;
+      const placeholders = conversationIds.map(() => `$${paramIdx++}`).join(', ');
+      const unreadQuery = `
+        SELECT conversation_id, COUNT(*) as unread_count
+        FROM message
+        WHERE conversation_id IN (${placeholders})
+        AND sender_id != $${paramIdx++}
+        AND is_read = false
+        GROUP BY conversation_id
+      `;
+      const { rows: unreadRows } = await pool.query(unreadQuery, [...conversationIds, userId]);
+      const unreadMap = new Map();
+      unreadRows.forEach((row: any) => {
+        unreadMap.set(row.conversation_id, row.unread_count);
+      });
+      
+      // Update unread counts
+      formattedConversations.forEach(conv => {
+        conv.unreadCount = unreadMap.get(conv.id) || 0;
+      });
+    }
 
     return NextResponse.json({ 
       conversations: formattedConversations,
@@ -145,6 +162,23 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: 'User not found' },
         { status: 404 }
+      );
+    }
+
+    // Check if either user has blocked the other
+    const blockExists = await db.block.findFirst({
+      where: {
+        OR: [
+          { blockerId: userId, blockedId: otherUserId },
+          { blockerId: otherUserId, blockedId: userId },
+        ],
+      },
+    });
+
+    if (blockExists) {
+      return NextResponse.json(
+        { error: 'Cannot start a conversation with this user' },
+        { status: 403 }
       );
     }
 

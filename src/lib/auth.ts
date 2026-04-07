@@ -12,13 +12,8 @@ const getRequiredEnv = (key: string): string => {
 };
 
 // JWT secrets - must be set via environment variables
-const ACCESS_TOKEN_SECRET = process.env.JWT_ACCESS_SECRET;
-const REFRESH_TOKEN_SECRET = process.env.JWT_REFRESH_SECRET;
-
-// Validate secrets on startup
-if (!ACCESS_TOKEN_SECRET || !REFRESH_TOKEN_SECRET) {
-  console.error('CRITICAL: JWT secrets not configured. Set JWT_ACCESS_SECRET and JWT_REFRESH_SECRET environment variables.');
-}
+const ACCESS_TOKEN_SECRET = getRequiredEnv('JWT_ACCESS_SECRET');
+const REFRESH_TOKEN_SECRET = getRequiredEnv('JWT_REFRESH_SECRET');
 
 const ACCESS_TOKEN_EXPIRY = '15m';
 const REFRESH_TOKEN_EXPIRY = '7d';

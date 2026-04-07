@@ -50,25 +50,6 @@ export async function POST(request: NextRequest) {
     const { email, password } = validationResult.data;
 
     // Find user
-    console.log('Looking for user:', email.toLowerCase());
-    try {
-      const user = await db.user.findUnique({
-        where: { email: email.toLowerCase() },
-        include: {
-          teachSkills: {
-            include: { skill: true },
-          },
-          learnSkills: {
-            include: { skill: true },
-          },
-        },
-      });
-      console.log('User found:', user ? 'yes' : 'no');
-    } catch (err: any) {
-      console.error('Error finding user:', err?.message || err);
-      throw err;
-    }
-    
     const user = await db.user.findUnique({
       where: { email: email.toLowerCase() },
       include: {
@@ -130,11 +111,21 @@ export async function POST(request: NextRequest) {
     // Remove password from response
     const { password: _, ...userWithoutPassword } = user;
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       user: userWithoutPassword,
       accessToken,
-      refreshToken,
     });
+
+    // Set refresh token as httpOnly cookie
+    response.cookies.set('refreshToken', refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 7 * 24 * 60 * 60,
+    });
+
+    return response;
 
   } catch (error) {
     console.error('Login error:', error);

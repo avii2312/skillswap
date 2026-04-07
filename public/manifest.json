@@ -1,0 +1,22 @@
+{
+  "name": "Seekho — swap skills, grow together",
+  "short_name": "Seekho",
+  "description": "Match with people who teach what you wanna learn. Swap skills, earn aura, level up.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fcf5ed",
+  "theme_color": "#FF2E97",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/seekho.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/seekho.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

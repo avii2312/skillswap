@@ -7,67 +7,55 @@ const { createServer } = require('http');
 const { parse } = require('url');
 const next = require('next');
 const express = require('express');
+const cors = require('cors');
 
 const dev = process.env.NODE_ENV !== 'production';
 const hostname = 'localhost';
 const port = process.env.PORT || 3000;
 
+// CORS origin allowlist
+const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS?.split(',') || ['http://localhost:3000', 'http://localhost:3001'];
+
 const app = next({ dev, hostname, port });
 const handle = app.getRequestHandler();
 
-// Mock Prisma client for production (uses direct MySQL connections)
-const { PrismaClient } = require('@prisma/client');
+// Note: Using direct MySQL connections via src/lib/db.ts instead of Prisma
+// @prisma/client removed from dependencies - using mysql2 directly
 
 async function createServerWithExpress() {
   await app.prepare();
-  
+
   const server = express();
-  
+
   // Body parser middleware
   server.use(express.json());
   server.use(express.urlencoded({ extended: true }));
+
+  // CORS middleware with origin allowlist
+  server.use(cors({
+    origin: (origin, callback) => {
+      // Allow requests with no origin (e.g. server-to-server, curl, mobile apps)
+      if (!origin || ALLOWED_ORIGINS.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error('Not allowed by CORS'));
+      }
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  }));
   
-  // CORS headers for API
-  server.use((req, res, next) => {
-    res.header('Access-Control-Allow-Origin', process.env.FRONTEND_URL || '*');
-    res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-    if (req.method === 'OPTIONS') {
-      return res.sendStatus(200);
-    }
-    next();
-  });
-  
-  // Health check endpoint
-  server.get('/api/health', (req, res) => {
-    res.json({ 
-      status: 'healthy', 
-      timestamp: new Date().toISOString(),
-      uptime: process.uptime()
-    });
-  });
-  
-  // API Routes
-  server.all('/api/*', async (req, res) => {
-    try {
-      const parsedUrl = parse(req.url, true);
-      
-      // Handle Next.js API routes
-      await handle(req, res, parsedUrl);
-    } catch (err) {
-      console.error('API Error:', err);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
-  
-  // All other requests go to Next.js
+  // Let Next.js handle all routes (API routes are handled by Next.js App Router)
   server.all('*', async (req, res) => {
     try {
       const parsedUrl = parse(req.url, true);
       await handle(req, res, parsedUrl);
     } catch (err) {
-      console.error('Page Error:', err);
-      res.status(500).send('Internal server error');
+      console.error('Request Error:', err);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Internal server error' });
+      }
     }
   });
   

@@ -1,16 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { verifyAuth } from '@/lib/auth'
+import { awardAura } from '@/lib/aura'
 import { z } from 'zod'
 
 // Zod validation schema for creating a review
 const createReviewSchema = z.object({
-  sessionId: z.string(),
-  revieweeId: z.string(),  // The user being rated (teacher or learner)
+  revieweeId: z.string(),
   rating: z.number().min(1, 'Rating must be at least 1').max(5, 'Rating cannot exceed 5'),
   reviewText: z.string().optional(),
-  teacherRating: z.number().min(1).max(5).optional(),  // Rating for teaching role
-  learnerRating: z.number().min(1).max(5).optional(),  // Rating for learning role
 })
 
 // GET - Fetch reviews for a specific session
@@ -24,24 +22,9 @@ export async function GET(
     const reviews = await db.sessionReview.findMany({
       where: { sessionId },
       include: {
-        reviewer: {
-          select: {
-            id: true,
-            name: true,
-            avatar: true,
-          },
-        },
-        reviewee: {
-          select: {
-            id: true,
-            name: true,
-            avatar: true,
-            averageRating: true,
-            totalReviews: true,
-          },
-        },
+        reviewer: true,
+        reviewee: true,
       },
-      orderBy: { createdAt: 'desc' },
     })
 
     // Calculate average rating for this session
@@ -64,7 +47,10 @@ export async function GET(
 }
 
 // POST - Create a new review for a session
-export async function POST(request: NextRequest) {
+export async function POST(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
     const userId = verifyAuth(request)
     if (!userId) {
@@ -85,7 +71,8 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const { sessionId, revieweeId, rating, reviewText, teacherRating, learnerRating } = validationResult.data
+    const { id: sessionId } = await params
+    const { revieweeId, rating, reviewText } = validationResult.data
 
     // Prevent self-review
     if (userId === revieweeId) {
@@ -107,7 +94,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    if (session.status !== 'COMPLETED' && session.status !== 'COMPLETED') {
+    if (session.status !== 'completed') {
       return NextResponse.json(
         { error: 'Session must be completed before leaving a review' },
         { status: 400 }
@@ -146,41 +133,27 @@ export async function POST(request: NextRequest) {
         reviewerId: userId,
         revieweeId,
         rating,
-        reviewText,
-        teacherRating: teacherRating || null,
-        learnerRating: learnerRating || null,
-      },
-      include: {
-        reviewer: {
-          select: {
-            id: true,
-            name: true,
-            avatar: true,
-          },
-        },
-        reviewee: {
-          select: {
-            id: true,
-            name: true,
-            avatar: true,
-          },
-        },
+        comment: reviewText || null,
       },
     })
 
-    // Update reviewee's average rating and total reviews
-    const allReviews = await db.sessionReview.findMany({
-      where: { revieweeId },
-    })
+    // Award aura for giving a review (anti-farming checked inside awardAura)
+    await awardAura({ type: 'review_given', userId })
 
-    const newTotalReviews = allReviews.length
-    const newAverageRating = allReviews.reduce((sum, r) => sum + r.rating, 0) / newTotalReviews
+    // Bonus aura for the reviewee if they received a 5-star review
+    if (rating === 5) {
+      await awardAura({ type: 'review_received', userId: revieweeId })
+    }
 
-    await db.user.update({
-      where: { id: revieweeId },
+    // Notify the reviewee about the new review
+    const reviewer = await db.user.findUnique({ where: { id: userId } })
+    await db.notification.create({
       data: {
-        averageRating: newAverageRating,
-        totalReviews: newTotalReviews,
+        userId: revieweeId,
+        type: 'review_received',
+        title: 'New Review',
+        body: `${reviewer?.name || 'Someone'} left you a ${rating}-star review!`,
+        link: `/app/sessions`,
       },
     })
 

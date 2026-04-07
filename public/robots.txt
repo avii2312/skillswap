@@ -1,3 +1,4 @@
+# Seekho — robots.txt
 User-agent: Googlebot
 Allow: /
 
@@ -12,3 +13,13 @@ Allow: /
 
 User-agent: *
 Allow: /
+
+# Disallow private app routes from indexing
+Disallow: /api/
+Disallow: /app/chat/
+Disallow: /app/profile/
+Disallow: /app/notifications/
+Disallow: /app/admin/
+
+# Sitemap
+Sitemap: https://seekho.com/sitemap.xml

@@ -33,7 +33,7 @@ export async function PUT(request: NextRequest) {
     }
 
     // Update user location
-    const user = await db.user.update({
+    const updatedUser = await db.user.update({
       where: { id: userId },
       data: {
         latitude: latitude ?? undefined,
@@ -42,17 +42,18 @@ export async function PUT(request: NextRequest) {
         country: country ?? undefined,
         locationUpdatedAt: new Date(),
       },
-      select: {
-        id: true,
-        latitude: true,
-        longitude: true,
-        city: true,
-        country: true,
-        locationUpdatedAt: true,
-      },
     });
 
-    return NextResponse.json({ user });
+    return NextResponse.json({
+      user: {
+        id: updatedUser.id,
+        latitude: updatedUser.latitude,
+        longitude: updatedUser.longitude,
+        city: updatedUser.city,
+        country: updatedUser.country,
+        locationUpdatedAt: updatedUser.locationUpdatedAt,
+      }
+    });
 
   } catch (error) {
     console.error('Update location error:', error);

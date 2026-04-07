@@ -68,11 +68,11 @@ const nextConfig: NextConfig = {
           },
         ],
       },
-      // CORS headers for API routes (allow all origins for mobile app)
+      // CORS headers for API routes — origin is set dynamically by server.js
+      // Static headers only; origin validation happens in Express CORS middleware
       {
         source: '/api/:path*',
         headers: [
-          { key: 'Access-Control-Allow-Origin', value: '*' },
           { key: 'Access-Control-Allow-Methods', value: 'GET, POST, PUT, DELETE, OPTIONS' },
           { key: 'Access-Control-Allow-Headers', value: 'Content-Type, Authorization' },
           { key: 'Access-Control-Allow-Credentials', value: 'true' },

@@ -18,7 +18,7 @@ export async function GET() {
 
   try {
     // Check database connection
-    await pool.execute('SELECT 1');
+    await pool.query('SELECT 1');
     health.services.database = 'healthy';
   } catch (error: any) {
     health.services.database = 'unhealthy';
@@ -37,7 +37,7 @@ export async function GET() {
  */
 export async function HEAD() {
   try {
-    await pool.execute('SELECT 1');
+    await pool.query('SELECT 1');
     return new NextResponse(null, { status: 200 });
   } catch {
     return new NextResponse(null, { status: 503 });

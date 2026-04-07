@@ -9,11 +9,11 @@ const SOCKET_URL = process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:3001'
 let globalSocket: Socket | null = null
 
 export function useSocket() {
-  const { user } = useAuth()
+  const { user, accessToken } = useAuth()
   const socketRef = useRef<Socket | null>(null)
 
   useEffect(() => {
-    if (!user?.id) return
+    if (!user?.id || !accessToken) return
 
     // Reuse existing connection
     if (globalSocket?.connected) {
@@ -24,10 +24,11 @@ export function useSocket() {
     const socket = io(SOCKET_URL, {
       transports: ['websocket', 'polling'],
       autoConnect: true,
+      auth: { token: accessToken },
     })
 
     socket.on('connect', () => {
-      socket.emit('go_online', user.id)
+      socket.emit('go_online')
     })
 
     globalSocket = socket
@@ -36,7 +37,7 @@ export function useSocket() {
     return () => {
       // Don't disconnect on unmount — keep connection alive across pages
     }
-  }, [user?.id])
+  }, [user?.id, accessToken])
 
   const joinRoom = useCallback((conversationId: string) => {
     socketRef.current?.emit('join_room', conversationId)

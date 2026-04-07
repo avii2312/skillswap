@@ -6,8 +6,11 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-body, var(--font-geist-sans));
   --font-mono: var(--font-geist-mono);
+  --font-headline: var(--font-headline);
+  --font-body: var(--font-body, var(--font-geist-sans));
+  --font-label: var(--font-label);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -150,6 +153,133 @@
   .skip-link:focus {
     @apply top-4;
   }
+}
+
+/* ═══════════════════════════════════════════════
+   FONT UTILITIES
+   ═══════════════════════════════════════════════ */
+.font-headline {
+  font-family: var(--font-headline), ui-sans-serif, system-ui, sans-serif;
+}
+.font-body {
+  font-family: var(--font-body), var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+}
+.font-label {
+  font-family: var(--font-label), ui-sans-serif, system-ui, sans-serif;
+}
+
+/* ═══════════════════════════════════════════════
+   SHIMMER LOADING ANIMATION
+   ═══════════════════════════════════════════════ */
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.shimmer {
+  background: linear-gradient(90deg, #eee7de 25%, #fcf5ed 50%, #eee7de 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+}
+
+/* ═══════════════════════════════════════════════
+   MARQUEE SCROLL
+   ═══════════════════════════════════════════════ */
+@keyframes marquee {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+.marquee-content {
+  display: flex;
+  animation: marquee 40s linear infinite;
+  width: max-content;
+}
+.marquee-content:hover {
+  animation-play-state: paused;
+}
+
+/* ═══════════════════════════════════════════════
+   LANDING PAGE UTILITIES
+   ═══════════════════════════════════════════════ */
+.notebook-grid {
+  background-image:
+    repeating-linear-gradient(rgba(178, 172, 165, 0.15) 0px, rgba(178, 172, 165, 0.15) 1px, transparent 1px, transparent 28px),
+    repeating-linear-gradient(90deg, rgba(178, 172, 165, 0.1) 0px, rgba(178, 172, 165, 0.1) 1px, transparent 1px, transparent 28px);
+}
+.material-symbols-outlined {
+  font-family: 'Material Symbols Outlined';
+  font-weight: normal;
+  font-style: normal;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  font-feature-settings: 'liga';
+  -webkit-font-feature-settings: 'liga';
+  -webkit-font-smoothing: antialiased;
+  font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+}
+
+/* ═══════════════════════════════════════════════
+   FEATURED / AURA BADGE
+   ═══════════════════════════════════════════════ */
+.badge-featured {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 12px;
+  background: linear-gradient(135deg, #FFE600, #B8FF00);
+  color: #1a1a2e;
+  font-family: var(--font-label), ui-sans-serif, system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  border: 2px solid #1a1a2e;
+  box-shadow: 2px 2px 0px #1a1a2e;
+  transform: rotate(-2deg);
+}
+
+.badge-pro {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 12px;
+  background: linear-gradient(135deg, #FF2E97, #C8A2FF);
+  color: #ffffff;
+  font-family: var(--font-label), ui-sans-serif, system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  border: 2px solid #1a1a2e;
+  box-shadow: 2px 2px 0px #1a1a2e;
+}
+
+/* ═══════════════════════════════════════════════
+   GRID PAPER BACKGROUND (Stitch style)
+   ═══════════════════════════════════════════════ */
+.grid-paper-bg {
+  background-color: #FFF8F0;
+  background-image:
+    linear-gradient(#ff6eaa22 1px, transparent 1px),
+    linear-gradient(90deg, #ff6eaa22 1px, transparent 1px);
+  background-size: 30px 30px;
+}
+
+/* ═══════════════════════════════════════════════
+   Y2K BLOB DECORATIONS
+   ═══════════════════════════════════════════════ */
+.y2k-blob {
+  border-radius: 43% 57% 70% 30% / 30% 45% 55% 70%;
+  position: absolute;
+  pointer-events: none;
+  z-index: 0;
 }
 
 /* ═══════════════════════════════════════════════
@@ -589,4 +719,174 @@
   0% { background-position: 0% 50%; }
   50% { background-position: 100% 50%; }
   100% { background-position: 0% 50%; }
+}
+
+/* ═══════════════════════════════════════════════
+   Y2K DARK MODE OVERRIDES
+   ═══════════════════════════════════════════════ */
+.dark .card-chunky {
+  background: #1a1a2e;
+  border-color: #2d2d4e;
+  box-shadow: 5px 5px 0px #0d0d1a;
+  color: #e0e0e0;
+}
+.dark .card-chunky:hover {
+  box-shadow: 7px 7px 0px #0d0d1a;
+}
+
+.dark .card-chunky-pink {
+  border-color: #FF2E97;
+  box-shadow: 5px 5px 0px #991b5b;
+}
+.dark .card-chunky-pink:hover {
+  box-shadow: 7px 7px 0px #991b5b;
+}
+
+.dark .card-chunky-blue {
+  border-color: #00D4FF;
+  box-shadow: 5px 5px 0px #007f99;
+}
+.dark .card-chunky-blue:hover {
+  box-shadow: 7px 7px 0px #007f99;
+}
+
+.dark .card-chunky-lime {
+  border-color: #B8FF00;
+  box-shadow: 5px 5px 0px #6e9900;
+}
+.dark .card-chunky-lime:hover {
+  box-shadow: 7px 7px 0px #6e9900;
+}
+
+.dark .card-chunky-lavender {
+  border-color: #C8A2FF;
+  box-shadow: 5px 5px 0px #7a6299;
+}
+.dark .card-chunky-lavender:hover {
+  box-shadow: 7px 7px 0px #7a6299;
+}
+
+.dark .btn-chunky {
+  border-color: #2d2d4e;
+  box-shadow: 3px 3px 0px #0d0d1a;
+}
+.dark .btn-chunky:hover {
+  box-shadow: 5px 5px 0px #0d0d1a;
+}
+.dark .btn-chunky:active {
+  box-shadow: 1px 1px 0px #0d0d1a;
+}
+
+.dark .btn-chunky-white {
+  background: #1a1a2e;
+  color: #e0e0e0;
+  border-color: #2d2d4e;
+}
+
+.dark .bg-cream, .dark [class*="bg-[#FFF8F0]"] {
+  background-color: #0d0d1a !important;
+}
+
+.dark .text-\[\#1a1a2e\] {
+  color: #e0e0e0 !important;
+}
+
+.dark .border-\[\#1a1a2e\] {
+  border-color: #2d2d4e !important;
+}
+
+.dark .bg-white, .dark .bg-white\/95 {
+  background-color: #131325 !important;
+}
+
+.dark .polaroid {
+  background: #1a1a2e;
+  border-color: #2d2d4e;
+  box-shadow:
+    4px 4px 0px #0d0d1a,
+    8px 8px 0px rgba(200, 162, 255, 0.15);
+}
+
+.dark .sticker {
+  border-color: #2d2d4e;
+  box-shadow: 2px 2px 0px #0d0d1a;
+}
+.dark .sticker:hover {
+  box-shadow: 3px 3px 0px #0d0d1a;
+}
+
+.dark .sticker-white {
+  background: #1a1a2e;
+  color: #e0e0e0;
+}
+
+.dark .badge-featured {
+  border-color: #2d2d4e;
+  box-shadow: 2px 2px 0px #0d0d1a;
+}
+
+.dark .badge-pro {
+  border-color: #2d2d4e;
+  box-shadow: 2px 2px 0px #0d0d1a;
+}
+
+.dark .stamp {
+  opacity: 0.85;
+}
+
+.dark .grid-paper-bg {
+  background-color: #0d0d1a;
+  background-image:
+    linear-gradient(rgba(200, 162, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(200, 162, 255, 0.08) 1px, transparent 1px);
+}
+
+.dark .paper-bg {
+  background-color: #0d0d1a;
+  background-image:
+    linear-gradient(rgba(200, 162, 255, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(200, 162, 255, 0.06) 1px, transparent 1px);
+}
+
+.dark .dots-bg {
+  background-image: radial-gradient(circle, rgba(200, 162, 255, 0.15) 1px, transparent 1px);
+}
+
+.dark .shimmer {
+  background: linear-gradient(90deg, #1a1a2e 25%, #2d2d4e 50%, #1a1a2e 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+}
+
+.dark .avatar-frame {
+  border-color: #2d2d4e;
+}
+
+.dark ::-webkit-scrollbar-track {
+  background: #0d0d1a;
+}
+.dark ::-webkit-scrollbar-thumb {
+  border-color: #0d0d1a;
+}
+
+.dark .hover\:bg-\[\#FFF0F5\]:hover {
+  background-color: #1a1a2e !important;
+}
+
+.dark .shadow-\[2px_2px_0px_\#1a1a2e\] {
+  box-shadow: 2px 2px 0px #0d0d1a !important;
+}
+
+/* Marquee animation for trailer page ticker */
+@keyframes marquee-slow {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee-slow {
+  animation: marquee-slow 30s linear infinite;
 }

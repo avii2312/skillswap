@@ -1,12 +1,48 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import {
   Sparkles, Star, Award, Flame, MapPin,
-  Edit3, Save, X, Calendar, Heart, Plus, Upload
+  Edit3, Save, X, Calendar, Heart, Plus, Upload, Crown, Zap,
+  MessageSquare, ShieldBan, UserX, AlertTriangle, Image as ImageIcon
 } from 'lucide-react'
+import { format } from 'date-fns'
 import * as api from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
+import { AVATAR_STICKERS, BADGE_STICKERS, getSticker, isStickerAvatar, getStickerKey } from '@/lib/stickers'
+import AvatarDisplay from '@/components/AvatarDisplay'
+
+interface ReviewData {
+  id: string
+  rating: number
+  comment?: string | null
+  reviewText?: string | null
+  createdAt: string
+  reviewer: {
+    id: string
+    name: string | null
+    avatar: string | null
+  }
+}
+
+// Star Rating Display Component
+function StarRating({ rating, size = 'sm' }: { rating: number; size?: 'sm' | 'md' | 'lg' }) {
+  const sizeClass = size === 'sm' ? 'w-4 h-4' : size === 'lg' ? 'w-7 h-7' : 'w-5 h-5'
+  return (
+    <div className="flex gap-0.5">
+      {[1, 2, 3, 4, 5].map(star => (
+        <Star
+          key={star}
+          className={`${sizeClass} transition-colors ${
+            star <= rating
+              ? 'fill-[#FFE600] text-[#1a1a2e] stroke-[2.5]'
+              : 'fill-transparent text-[#ccc] stroke-[2]'
+          }`}
+        />
+      ))}
+    </div>
+  )
+}
 
 export default function ProfilePage() {
   const { user, updateUser: updateAuthUser } = useAuth()
@@ -32,6 +68,24 @@ export default function ProfilePage() {
   const [selectedTeachSkills, setSelectedTeachSkills] = useState<string[]>([])
   const [selectedLearnSkills, setSelectedLearnSkills] = useState<string[]>([])
 
+  // Reviews state
+  const [reviews, setReviews] = useState<ReviewData[]>([])
+  const [averageRating, setAverageRating] = useState(0)
+  const [totalReviews, setTotalReviews] = useState(0)
+  const [reviewsLoading, setReviewsLoading] = useState(false)
+
+  // Profile tab state
+  const [profileTab, setProfileTab] = useState<'overview' | 'reviews' | 'blocked'>('overview')
+
+  // Blocked users state
+  const [blockedUsers, setBlockedUsers] = useState<any[]>([])
+  const [blockedLoading, setBlockedLoading] = useState(false)
+
+  // Avatar picker state
+  const [showAvatarPicker, setShowAvatarPicker] = useState(false)
+  const [avatarPickerTab, setAvatarPickerTab] = useState<'stickers' | 'badges' | 'upload'>('stickers')
+  const [claimedBadgeKeys, setClaimedBadgeKeys] = useState<string[]>([])
+
   useEffect(() => {
     if (user) {
       setEditData({
@@ -43,9 +97,84 @@ export default function ProfilePage() {
       })
       setSelectedTeachSkills(api.getTeachSkills(user))
       setSelectedLearnSkills(api.getLearnSkills(user))
+      fetchReviews(user.id)
+      fetchClaimedBadges()
     }
     loadSkills()
   }, [user])
+
+  const fetchClaimedBadges = async () => {
+    try {
+      const [claimedIds, allRewards] = await Promise.all([
+        api.getMyClaimedRewards(),
+        api.getRewards()
+      ])
+      const claimedSet = new Set(claimedIds)
+      const badgeKeys = allRewards
+        .filter(r => r.icon.startsWith('sticker:') && claimedSet.has(r.id))
+        .map(r => r.icon.replace('sticker:', ''))
+      setClaimedBadgeKeys(badgeKeys)
+    } catch (err) {
+      console.error('Error fetching claimed badges:', err)
+    }
+  }
+
+  const fetchReviews = async (userId: string) => {
+    setReviewsLoading(true)
+    try {
+      const data = await api.getUserReviews(userId)
+      setReviews(data.reviews || [])
+      setAverageRating(data.statistics?.averageRating || 0)
+      setTotalReviews(data.statistics?.totalReviews || 0)
+    } catch (err) {
+      console.error('Error fetching reviews:', err)
+    } finally {
+      setReviewsLoading(false)
+    }
+  }
+
+  const fetchBlockedUsers = useCallback(async () => {
+    setBlockedLoading(true)
+    try {
+      const res = await fetch('/api/users/blocked', {
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('accessToken')}` }
+      })
+      if (res.ok) {
+        const data = await res.json()
+        setBlockedUsers(data.blockedUsers || [])
+      }
+    } catch (err) {
+      console.error('Error fetching blocked users:', err)
+    } finally {
+      setBlockedLoading(false)
+    }
+  }, [])
+
+  const handleUnblock = async (blockedUserId: string) => {
+    try {
+      const res = await fetch('/api/users/blocked', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('accessToken')}`
+        },
+        body: JSON.stringify({ blockedUserId })
+      })
+      if (res.ok) {
+        setBlockedUsers(prev => prev.filter(u => u.id !== blockedUserId))
+        showNotification('User unblocked successfully!')
+      }
+    } catch (err) {
+      console.error('Error unblocking user:', err)
+      showNotification('Failed to unblock user')
+    }
+  }
+
+  useEffect(() => {
+    if (profileTab === 'blocked') {
+      fetchBlockedUsers()
+    }
+  }, [profileTab, fetchBlockedUsers])
 
   const loadSkills = async () => {
     try {
@@ -76,16 +205,22 @@ export default function ProfilePage() {
     }
   }
 
+  const selectStickerAvatar = (key: string) => {
+    const value = `sticker:${key}`
+    setEditData(prev => ({ ...prev, avatar: value }))
+    setAvatarPreview(null)
+    setAvatarFile(null)
+    setShowAvatarPicker(false)
+  }
+
   const handleSave = async () => {
     try {
       if (user) {
-        // Update profile data
         const updatedProfile = await api.updateUser(user.id, {
           ...editData,
           avatar: avatarPreview || editData.avatar
         })
 
-        // Update skills
         const teachSkillsData = selectedTeachSkills.map(name => {
           const skill = skills.find(s => s.name === name)
           return { name, category: skill?.category || 'Other', level: 'Beginner' as const }
@@ -101,7 +236,6 @@ export default function ProfilePage() {
           learnSkills: learnSkillsData
         })
 
-        // Update auth user with fresh data
         const freshUser = await api.getCurrentUser()
         updateAuthUser(freshUser)
 
@@ -157,11 +291,9 @@ export default function ProfilePage() {
         category: newSkillCategory
       })
 
-      // Reload skills
       const skillsData = await api.getSkills()
       setSkills(skillsData)
 
-      // Select the new skill in the current tab
       if (selectedTeachSkills.length > 0 || selectedLearnSkills.length > 0) {
         if (selectedTeachSkills.length > 0) {
           setSelectedTeachSkills(prev => [...prev, newSkillName.trim()])
@@ -175,7 +307,6 @@ export default function ProfilePage() {
       showNotification(`Skill "${newSkillName.trim()}" added successfully!`)
     } catch (error: any) {
       if (error.message?.includes('already exists') || error.message?.includes('Unique constraint')) {
-        // Skill exists, select it
         const existingSkill = skills.find(s => s.name.toLowerCase() === newSkillName.trim().toLowerCase())
         if (existingSkill) {
           if (selectedTeachSkills.length > 0) {
@@ -193,11 +324,35 @@ export default function ProfilePage() {
   }
 
   const skillCategories = [...new Set(skills.map(s => s.category))]
+  const isFeatured = (user?.auraPoints || 0) >= 200
+
+  // Aura tier
+  const getAuraTier = (aura: number) => {
+    if (aura >= 500) return { label: 'Legend', color: '#FFE600', icon: Crown }
+    if (aura >= 200) return { label: 'Pro Swapper', color: '#FF2E97', icon: Star }
+    if (aura >= 100) return { label: 'Rising Star', color: '#00D4FF', icon: Zap }
+    return { label: 'Newcomer', color: '#B8FF00', icon: Sparkles }
+  }
+
+  const auraTier = getAuraTier(user?.auraPoints || 0)
+  const AuraTierIcon = auraTier.icon
 
   if (loading || !user) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-12 w-12 border-4 border-[#FF2E97] border-t-transparent"></div>
+      <div className="max-w-4xl mx-auto">
+        <div className="mb-8">
+          <span className="inline-block bg-[#C8A2FF] text-white px-3 py-1 font-label font-bold text-[10px] uppercase tracking-widest border-[2px] border-[#1a1a2e] shadow-[2px_2px_0px_#1a1a2e] mb-3">
+            Profile
+          </span>
+          <h1 className="text-4xl font-headline font-black uppercase tracking-tighter">Your Profile</h1>
+        </div>
+        <div className="flex items-center justify-center h-64">
+          <div className="flex items-center gap-1">
+            <div className="w-3 h-3 bg-[#FF2E97] animate-bounce" style={{ animationDelay: '0ms' }} />
+            <div className="w-3 h-3 bg-[#00D4FF] animate-bounce" style={{ animationDelay: '150ms' }} />
+            <div className="w-3 h-3 bg-[#B8FF00] animate-bounce" style={{ animationDelay: '300ms' }} />
+          </div>
+        </div>
       </div>
     )
   }
@@ -206,21 +361,21 @@ export default function ProfilePage() {
     <div className="max-w-4xl mx-auto">
       {/* Toast Notification */}
       {showToast && (
-        <div className="fixed top-6 right-6 z-50 bg-white border-3 border-[#1a1a2e] shadow-[6px_6px_0px_#1a1a2e] px-6 py-4 rounded-xl flex items-center gap-3 animate-fade-in-up">
-          <span className="text-[#B8FF00] text-xl">✓</span>
-          <span className="font-bold">{toastMessage}</span>
+        <div className="fixed top-6 right-6 z-50 bg-card border-[3px] border-[#1a1a2e] shadow-[6px_6px_0px_#B8FF00] px-6 py-4 flex items-center gap-3">
+          <span className="w-6 h-6 bg-[#B8FF00] border-[2px] border-[#1a1a2e] flex items-center justify-center font-black text-xs">✓</span>
+          <span className="font-label font-bold text-sm uppercase tracking-wider">{toastMessage}</span>
         </div>
       )}
 
       {/* Add Skill Modal */}
       {showAddSkillModal && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border-3 border-[#1a1a2e] shadow-[6px_6px_0px_#1a1a2e] p-6 w-full max-w-md">
+          <div className="bg-card border-[3px] border-[#1a1a2e] shadow-[8px_8px_0px_#1a1a2e] p-6 w-full max-w-md">
             <div className="flex items-center justify-between mb-6">
-              <h3 className="text-xl font-black text-[#1a1a2e]">Add New Skill</h3>
+              <h3 className="font-headline font-black text-xl uppercase tracking-tight">Add New Skill</h3>
               <button
                 onClick={() => setShowAddSkillModal(false)}
-                className="p-2 hover:bg-gray-100 rounded-lg"
+                className="p-2 hover:bg-[#FFF0F5]"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -228,7 +383,7 @@ export default function ProfilePage() {
 
             <div className="space-y-4">
               <div>
-                <label className="block text-sm font-bold text-[#666] mb-2">
+                <label className="block font-label font-bold text-[10px] uppercase tracking-widest text-[#999] mb-2">
                   Skill Name
                 </label>
                 <input
@@ -236,12 +391,12 @@ export default function ProfilePage() {
                   value={newSkillName}
                   onChange={(e) => setNewSkillName(e.target.value)}
                   placeholder="e.g., Python Programming"
-                  className="w-full p-4 rounded-xl border-3 border-[#1a1a2e] font-medium focus:outline-none focus:ring-2 focus:ring-[#FF2E97]"
+                  className="w-full p-4 border-[3px] border-[#1a1a2e] font-body focus:outline-none focus:shadow-[4px_4px_0px_#FF2E97] transition-shadow"
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-bold text-[#666] mb-2">
+                <label className="block font-label font-bold text-[10px] uppercase tracking-widest text-[#999] mb-2">
                   Category
                 </label>
                 <div className="flex flex-wrap gap-2">
@@ -249,9 +404,9 @@ export default function ProfilePage() {
                     <button
                       key={cat}
                       onClick={() => setNewSkillCategory(cat)}
-                      className={`px-4 py-2 rounded-full text-sm font-bold border-2 border-[#1a1a2e] transition-all ${
+                      className={`px-4 py-2 font-label font-bold text-xs uppercase tracking-wider border-[2px] border-[#1a1a2e] transition-all ${
                         newSkillCategory === cat
-                          ? 'bg-[#FF2E97] text-white'
+                          ? 'bg-[#FF2E97] text-white shadow-[2px_2px_0px_#1a1a2e]'
                           : 'bg-white text-[#1a1a2e]'
                       }`}
                     >
@@ -265,13 +420,13 @@ export default function ProfilePage() {
             <div className="flex gap-3 mt-6">
               <button
                 onClick={() => setShowAddSkillModal(false)}
-                className="flex-1 py-3 bg-gray-100 text-[#1a1a2e] rounded-xl font-bold"
+                className="flex-1 py-3 bg-white border-[2px] border-[#1a1a2e] font-label font-bold text-xs uppercase tracking-wider text-[#1a1a2e]"
               >
                 Cancel
               </button>
               <button
                 onClick={addNewSkill}
-                className="flex-1 py-3 bg-[#B8FF00] text-[#1a1a2e] rounded-xl font-bold"
+                className="flex-1 py-3 bg-[#B8FF00] border-[2px] border-[#1a1a2e] font-label font-bold text-xs uppercase tracking-wider text-[#1a1a2e] shadow-[3px_3px_0px_#1a1a2e] hover:shadow-[1px_1px_0px_#1a1a2e] hover:translate-x-[2px] hover:translate-y-[2px] transition-all"
               >
                 Add Skill
               </button>
@@ -280,134 +435,331 @@ export default function ProfilePage() {
         </div>
       )}
 
-      {/* Profile Header */}
-      <div className="bg-gradient-to-r from-[#FF2E97] via-[#C8A2FF] to-[#00D4FF] rounded-3xl p-8 mb-8">
-        <div className="flex items-center gap-6">
-          <div className="relative">
-            <div className="w-24 h-24 bg-white rounded-full flex items-center justify-center text-4xl font-black text-[#1a1a2e] overflow-hidden">
-              {avatarPreview || user.avatar?.startsWith('http') ? (
-                <img
-                  src={avatarPreview || user.avatar || ''}
-                  alt={user.name || ''}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                user.name?.charAt(0) || '?'
-              )}
+      {/* Avatar Picker Modal */}
+      {showAvatarPicker && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-card border-[3px] border-[#1a1a2e] shadow-[8px_8px_0px_#1a1a2e] p-6 w-full max-w-lg max-h-[80vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-6">
+              <h3 className="font-headline font-black text-xl uppercase tracking-tight">Choose Avatar</h3>
+              <button
+                onClick={() => setShowAvatarPicker(false)}
+                className="p-2 hover:bg-[#FFF0F5]"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
-            {isEditing && (
-              <label className="absolute bottom-0 right-0 w-8 h-8 bg-[#B8FF00] rounded-full flex items-center justify-center cursor-pointer border-2 border-white">
-                <Upload className="w-4 h-4 text-[#1a1a2e]" />
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleAvatarChange}
-                  className="hidden"
-                />
-              </label>
+
+            {/* Tabs */}
+            <div className="flex gap-2 mb-6">
+              {([
+                { key: 'stickers' as const, label: 'Stickers', color: '#FF2E97' },
+                { key: 'badges' as const, label: 'Earned Badges', color: '#FFE600' },
+                { key: 'upload' as const, label: 'Upload', color: '#00D4FF' },
+              ]).map(tab => (
+                <button
+                  key={tab.key}
+                  onClick={() => setAvatarPickerTab(tab.key)}
+                  className={`flex-1 py-2 font-label font-bold text-[10px] uppercase tracking-wider border-[2px] border-[#1a1a2e] transition-all ${
+                    avatarPickerTab === tab.key
+                      ? 'text-white shadow-[2px_2px_0px_#1a1a2e]'
+                      : 'bg-white text-[#1a1a2e]'
+                  }`}
+                  style={avatarPickerTab === tab.key ? { backgroundColor: tab.color } : undefined}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Preset Stickers */}
+            {avatarPickerTab === 'stickers' && (
+              <div className="grid grid-cols-3 gap-4">
+                {AVATAR_STICKERS.map(sticker => {
+                  const isSelected = editData.avatar === `sticker:${sticker.key}`
+                  return (
+                    <button
+                      key={sticker.key}
+                      onClick={() => selectStickerAvatar(sticker.key)}
+                      className={`border-[3px] p-3 text-center transition-all hover:scale-105 ${
+                        isSelected
+                          ? 'border-[#FF2E97] bg-[#FFF0F5] shadow-[4px_4px_0px_#FF2E97]'
+                          : 'border-[#1a1a2e] bg-white hover:shadow-[3px_3px_0px_#1a1a2e]'
+                      }`}
+                    >
+                      <div className="w-16 h-16 mx-auto mb-2" dangerouslySetInnerHTML={{ __html: sticker.svg }} />
+                      <div className="font-label font-bold text-[10px] uppercase tracking-wider">{sticker.label}</div>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            {/* Earned Badge Stickers */}
+            {avatarPickerTab === 'badges' && (
+              <>
+                {claimedBadgeKeys.length === 0 ? (
+                  <div className="text-center py-8 bg-[#FFF8F0] border-[2px] border-dashed border-[#1a1a2e]">
+                    <Star className="w-8 h-8 text-[#FFE600] mx-auto mb-2" />
+                    <p className="font-body text-sm text-[#666]">no badge stickers yet</p>
+                    <p className="font-label text-[10px] text-[#999] uppercase mt-1">claim badges in the reward shop to use as avatar</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 gap-4">
+                    {claimedBadgeKeys.map(key => {
+                      const sticker = getSticker(key)
+                      if (!sticker) return null
+                      const isSelected = editData.avatar === `sticker:${key}`
+                      return (
+                        <button
+                          key={key}
+                          onClick={() => selectStickerAvatar(key)}
+                          className={`border-[3px] p-3 text-center transition-all hover:scale-105 ${
+                            isSelected
+                              ? 'border-[#FF2E97] bg-[#FFF0F5] shadow-[4px_4px_0px_#FF2E97]'
+                              : 'border-[#1a1a2e] bg-white hover:shadow-[3px_3px_0px_#1a1a2e]'
+                          }`}
+                        >
+                          <div className="w-16 h-16 mx-auto mb-2" dangerouslySetInnerHTML={{ __html: sticker.svg }} />
+                          <div className="font-label font-bold text-[10px] uppercase tracking-wider">{sticker.label}</div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* Upload Custom Image */}
+            {avatarPickerTab === 'upload' && (
+              <div className="text-center py-6">
+                <label className="inline-flex flex-col items-center cursor-pointer">
+                  <div className="w-24 h-24 border-[3px] border-dashed border-[#1a1a2e] flex items-center justify-center mb-3 bg-[#FFF8F0] hover:bg-[#FFF0F5] transition-colors">
+                    {avatarPreview ? (
+                      <img src={avatarPreview} alt="Preview" className="w-full h-full object-cover" />
+                    ) : (
+                      <Upload className="w-8 h-8 text-[#999]" />
+                    )}
+                  </div>
+                  <span className="font-label font-bold text-xs uppercase tracking-wider text-[#666]">
+                    {avatarPreview ? 'Change Image' : 'Upload Image'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => {
+                      handleAvatarChange(e)
+                      setShowAvatarPicker(false)
+                    }}
+                    className="hidden"
+                  />
+                </label>
+                <p className="font-label text-[10px] text-[#999] uppercase mt-3">max 2mb, jpg/png/gif</p>
+              </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Profile Cover + Header */}
+      <div className="bg-gradient-to-r from-[#FF2E97] via-[#C8A2FF] to-[#00D4FF] border-[3px] border-[#1a1a2e] shadow-[6px_6px_0px_#1a1a2e] p-8 mb-8 relative overflow-hidden">
+        {/* Washi tape decoration */}
+        <div className="absolute top-4 right-8 w-24 h-6 bg-[#B8FF00]/40 rotate-[8deg]" />
+        <div className="absolute bottom-4 left-12 w-20 h-5 bg-[#FFE600]/40 rotate-[-5deg]" />
+
+        {/* Featured banner */}
+        {isFeatured && (
+          <div className="absolute top-0 right-0 bg-[#FFE600] border-l-[3px] border-b-[3px] border-[#1a1a2e] px-4 py-1 flex items-center gap-1">
+            <Crown className="w-4 h-4 text-[#1a1a2e]" />
+            <span className="font-label font-bold text-[10px] uppercase tracking-widest text-[#1a1a2e]">Featured</span>
+          </div>
+        )}
+
+        <div className="flex items-center gap-6">
+          {/* Polaroid Avatar */}
+          <div className="relative">
+            <div className="bg-card border-[3px] border-[#1a1a2e] p-2 shadow-[4px_4px_0px_#1a1a2e] rotate-[-3deg]">
+              <div className="w-20 h-20 bg-white flex items-center justify-center overflow-hidden">
+                {avatarPreview ? (
+                  <img src={avatarPreview} alt={user.name || ''} className="w-full h-full object-cover" />
+                ) : isStickerAvatar(editData.avatar || user.avatar) ? (
+                  <AvatarDisplay avatar={editData.avatar || user.avatar} name={user.name} size={80} />
+                ) : (user.avatar?.startsWith('http') || user.avatar?.startsWith('data:')) ? (
+                  <img src={user.avatar} alt={user.name || ''} className="w-full h-full object-cover" />
+                ) : (
+                  <span className="text-4xl font-headline font-black text-[#1a1a2e]">{user.name?.charAt(0) || '?'}</span>
+                )}
+              </div>
+            </div>
+            {isEditing && (
+              <button
+                onClick={() => setShowAvatarPicker(true)}
+                className="absolute -bottom-1 -right-1 w-8 h-8 bg-[#B8FF00] border-[2px] border-[#1a1a2e] flex items-center justify-center cursor-pointer shadow-[2px_2px_0px_#1a1a2e]"
+              >
+                <ImageIcon className="w-4 h-4 text-[#1a1a2e]" />
+              </button>
+            )}
+          </div>
+
           <div className="flex-1">
-            <div className="flex items-center justify-between">
+            <div className="flex items-start justify-between">
               <div>
                 {isEditing ? (
                   <input
                     type="text"
                     value={editData.name}
                     onChange={(e) => setEditData({ ...editData, name: e.target.value })}
-                    className="text-3xl font-black text-white bg-transparent border-b-2 border-white/50 focus:outline-none focus:border-white pb-1"
+                    className="text-3xl font-headline font-black text-white bg-transparent border-b-[2px] border-white/50 focus:outline-none focus:border-white pb-1 uppercase tracking-tighter"
                   />
                 ) : (
-                  <h1 className="text-3xl font-black text-white">{user.name}</h1>
+                  <h1 className="text-3xl font-headline font-black text-white uppercase tracking-tighter">{user.name}</h1>
                 )}
-                {user.city && (
-                  <div className="flex items-center gap-1 text-white/90 mt-1">
-                    <MapPin className="w-4 h-4" />
-                    <span>{user.city}</span>
-                  </div>
-                )}
+                <div className="flex items-center gap-3 mt-1">
+                  {user.city && (
+                    <span className="font-label text-xs text-white/90 uppercase flex items-center gap-1">
+                      <MapPin className="w-3 h-3" /> {user.city}
+                    </span>
+                  )}
+                  <span className="flex items-center gap-1 px-2 py-0.5 border-[1px] border-white/50" style={{ backgroundColor: `${auraTier.color}40` }}>
+                    <AuraTierIcon className="w-3 h-3 text-white" />
+                    <span className="font-label font-bold text-[10px] text-white uppercase">{auraTier.label}</span>
+                  </span>
+                </div>
               </div>
               {isEditing ? (
                 <div className="flex gap-2">
                   <button
                     onClick={handleCancelEdit}
-                    className="flex items-center gap-2 px-4 py-2 bg-white text-[#1a1a2e] rounded-xl font-bold"
+                    className="flex items-center gap-2 px-4 py-2 bg-white text-[#1a1a2e] font-label font-bold text-xs uppercase tracking-wider border-[2px] border-[#1a1a2e]"
                   >
-                    <X className="w-5 h-5" />
+                    <X className="w-4 h-4" />
                     Cancel
                   </button>
                   <button
                     onClick={handleSave}
-                    className="flex items-center gap-2 px-4 py-2 bg-[#B8FF00] text-[#1a1a2e] rounded-xl font-bold"
+                    className="flex items-center gap-2 px-4 py-2 bg-[#B8FF00] text-[#1a1a2e] font-label font-bold text-xs uppercase tracking-wider border-[2px] border-[#1a1a2e] shadow-[2px_2px_0px_#1a1a2e]"
                   >
-                    <Save className="w-5 h-5" />
+                    <Save className="w-4 h-4" />
                     Save
                   </button>
                 </div>
               ) : (
                 <button
                   onClick={() => setIsEditing(true)}
-                  className="flex items-center gap-2 px-4 py-2 bg-white text-[#1a1a2e] rounded-xl font-bold"
+                  className="flex items-center gap-2 px-4 py-2 bg-white text-[#1a1a2e] font-label font-bold text-xs uppercase tracking-wider border-[2px] border-[#1a1a2e] shadow-[2px_2px_0px_#1a1a2e] hover:shadow-none hover:translate-x-[2px] hover:translate-y-[2px] transition-all"
                 >
-                  <Edit3 className="w-5 h-5" />
-                  Edit Profile
+                  <Edit3 className="w-4 h-4" />
+                  Edit
                 </button>
               )}
             </div>
           </div>
         </div>
 
-        {/* Stats */}
-        <div className="grid grid-cols-4 gap-4 mt-8">
-          <div className="bg-white/20 backdrop-blur-sm rounded-xl p-4 text-center">
-            <Sparkles className="w-6 h-6 mx-auto mb-1" />
-            <div className="text-2xl font-black text-white">{user.karmaPoints || 0}</div>
-            <div className="text-xs font-medium text-white/80">Karma Points</div>
-          </div>
-          <div className="bg-white/20 backdrop-blur-sm rounded-xl p-4 text-center">
-            <Calendar className="w-6 h-6 mx-auto mb-1" />
-            <div className="text-2xl font-black text-white">{user.sessionsCompleted || 0}</div>
-            <div className="text-xs font-medium text-white/80">Sessions</div>
-          </div>
-          <div className="bg-white/20 backdrop-blur-sm rounded-xl p-4 text-center">
-            <Flame className="w-6 h-6 mx-auto mb-1" />
-            <div className="text-2xl font-black text-white">{user.dayStreak || 0}</div>
-            <div className="text-xs font-medium text-white/80">Day Streak</div>
-          </div>
-          <div className="bg-white/20 backdrop-blur-sm rounded-xl p-4 text-center">
-            <Heart className="w-6 h-6 mx-auto mb-1" />
-            <div className="text-2xl font-black text-white">{user.teachSkills?.length || 0}</div>
-            <div className="text-xs font-medium text-white/80">Skills</div>
-          </div>
+        {/* Stats Row */}
+        <div className="grid grid-cols-4 gap-3 mt-6">
+          {[
+            { icon: Sparkles, value: user.auraPoints || 0, label: 'Aura', color: '#FF2E97' },
+            { icon: Calendar, value: user.sessionsCompleted || 0, label: 'Sessions', color: '#00D4FF' },
+            { icon: Flame, value: user.dayStreak || 0, label: 'Streak', color: '#FFE600' },
+            { icon: Heart, value: user.teachSkills?.length || 0, label: 'Skills', color: '#B8FF00' },
+          ].map((stat, idx) => {
+            const StatIcon = stat.icon
+            return (
+              <div key={idx} className="bg-white/20 backdrop-blur-sm border-[2px] border-white/30 p-3 text-center">
+                <StatIcon className="w-5 h-5 mx-auto mb-1 text-white" />
+                <div className="text-2xl font-headline font-black text-white tracking-tight">{stat.value}</div>
+                <div className="font-label text-[10px] text-white/80 uppercase tracking-widest">{stat.label}</div>
+              </div>
+            )
+          })}
         </div>
       </div>
 
+      {/* Profile Tabs */}
+      <div className="flex gap-2 mb-8 flex-wrap">
+        {([
+          { key: 'overview' as const, label: 'Overview', icon: Zap, color: '#FFE600' },
+          { key: 'reviews' as const, label: `Reviews${totalReviews > 0 ? ` (${totalReviews})` : ''}`, icon: Star, color: '#FF2E97' },
+          { key: 'blocked' as const, label: 'Blocked Users', icon: ShieldBan, color: '#999' },
+        ]).map(tab => {
+          const TabIcon = tab.icon
+          return (
+            <button
+              key={tab.key}
+              onClick={() => setProfileTab(tab.key)}
+              className={`flex items-center gap-2 px-5 py-2.5 font-label font-bold text-xs uppercase tracking-wider border-[2px] border-[#1a1a2e] transition-all ${
+                profileTab === tab.key
+                  ? 'text-white shadow-[3px_3px_0px_#1a1a2e]'
+                  : 'bg-white text-[#1a1a2e] hover:bg-[#FFF0F5]'
+              }`}
+              style={profileTab === tab.key ? { backgroundColor: tab.color } : undefined}
+            >
+              <TabIcon className="w-4 h-4" />
+              {tab.label}
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Tab Content: Overview */}
+      {profileTab === 'overview' && (
+        <>
+
       {/* Bio */}
-      <div className="bg-white rounded-2xl border-3 border-[#1a1a2e] shadow-[6px_6px_0px_#1a1a2e] p-6 mb-8">
-        <h2 className="text-xl font-black text-[#1a1a2e] mb-4">About</h2>
+      <div className="bg-card border-[3px] border-[#1a1a2e] shadow-[6px_6px_0px_#1a1a2e] p-6 mb-8">
+        <h2 className="font-headline font-black text-xl uppercase tracking-tight mb-4 flex items-center gap-2">
+          <Zap className="w-5 h-5 text-[#FFE600]" />
+          About
+        </h2>
         {isEditing ? (
-          <textarea
-            value={editData.bio}
-            onChange={(e) => setEditData({ ...editData, bio: e.target.value })}
-            placeholder="Tell us about yourself..."
-            className="w-full p-4 rounded-xl border-3 border-[#1a1a2e] font-medium focus:outline-none focus:ring-2 focus:ring-[#FF2E97] focus:border-transparent transition-all"
-            rows={4}
-          />
+          <div className="space-y-4">
+            <textarea
+              value={editData.bio}
+              onChange={(e) => setEditData({ ...editData, bio: e.target.value })}
+              placeholder="Tell us about yourself..."
+              className="w-full p-4 border-[3px] border-[#1a1a2e] font-body focus:outline-none focus:shadow-[4px_4px_0px_#FF2E97] transition-shadow"
+              rows={4}
+            />
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block font-label font-bold text-[10px] uppercase tracking-widest text-[#999] mb-2">City</label>
+                <input
+                  type="text"
+                  value={editData.city}
+                  onChange={(e) => setEditData({ ...editData, city: e.target.value })}
+                  placeholder="Your city"
+                  className="w-full px-4 py-3 border-[3px] border-[#1a1a2e] font-body focus:outline-none focus:shadow-[4px_4px_0px_#FF2E97] transition-shadow"
+                />
+              </div>
+              <div>
+                <label className="block font-label font-bold text-[10px] uppercase tracking-widest text-[#999] mb-2">Country</label>
+                <input
+                  type="text"
+                  value={editData.country}
+                  onChange={(e) => setEditData({ ...editData, country: e.target.value })}
+                  placeholder="Your country"
+                  className="w-full px-4 py-3 border-[3px] border-[#1a1a2e] font-body focus:outline-none focus:shadow-[4px_4px_0px_#FF2E97] transition-shadow"
+                />
+              </div>
+            </div>
+          </div>
         ) : (
-          <p className="text-[#666]">
-            {user.bio || 'No bio added yet. Click Edit Profile to add one!'}
-          </p>
+          <div className="bg-[#FFF8F0] border-[2px] border-dashed border-[#1a1a2e] p-4">
+            <p className="font-body text-[#666] italic">
+              {user.bio || 'No bio added yet. Click Edit to add one!'}
+            </p>
+          </div>
         )}
       </div>
 
       {/* Skills */}
-      <div className="bg-white rounded-2xl border-3 border-[#1a1a2e] shadow-[6px_6px_0px_#1a1a2e] p-6 mb-8">
+      <div className="bg-card border-[3px] border-[#1a1a2e] shadow-[6px_6px_0px_#1a1a2e] p-6 mb-8">
         <div className="flex items-center justify-between mb-6">
-          <h2 className="text-xl font-black text-[#1a1a2e]">Skills</h2>
+          <h2 className="font-headline font-black text-xl uppercase tracking-tight">Skills</h2>
           {isEditing && (
             <button
               onClick={() => setShowAddSkillModal(true)}
-              className="flex items-center gap-2 px-4 py-2 bg-[#FFF8F0] text-[#FF2E97] rounded-xl font-bold text-sm"
+              className="flex items-center gap-2 px-4 py-2 bg-[#FFF8F0] text-[#FF2E97] font-label font-bold text-xs uppercase tracking-wider border-[2px] border-[#FF2E97]"
             >
               <Plus className="w-4 h-4" />
               Add New
@@ -418,38 +770,41 @@ export default function ProfilePage() {
         {/* Edit Mode Skills Selection */}
         {isEditing ? (
           <div className="space-y-6">
-            {skillCategories.map(category => {
-              const categorySkills = skills.filter(s => s.category === category)
-              if (categorySkills.length === 0) return null
+            <div>
+              <p className="font-label font-bold text-[10px] uppercase tracking-widest text-[#999] mb-3 flex items-center gap-2">
+                <span className="w-3 h-3 bg-[#00D4FF] border-[1px] border-[#1a1a2e]"></span>
+                Skills I Can Teach
+              </p>
+              {skillCategories.map(category => {
+                const categorySkills = skills.filter(s => s.category === category)
+                if (categorySkills.length === 0) return null
 
-              return (
-                <div key={category}>
-                  <p className="font-bold text-sm text-[#666] mb-3 flex items-center gap-2">
-                    <span className="w-3 h-3 bg-[#00D4FF] rounded-full"></span>
-                    {category}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {categorySkills.map(skill => (
-                      <button
-                        key={skill.id}
-                        onClick={() => toggleSkill(skill.name, 'teach')}
-                        className={`px-4 py-2 rounded-full text-sm font-bold border-2 border-[#1a1a2e] transition-all ${
-                          selectedTeachSkills.includes(skill.name)
-                            ? 'bg-[#00D4FF] text-white'
-                            : 'bg-white text-[#1a1a2e]'
-                        }`}
-                      >
-                        {skill.name}
-                      </button>
-                    ))}
+                return (
+                  <div key={category} className="mb-4">
+                    <p className="font-label font-bold text-[10px] text-[#999] uppercase tracking-wider mb-2">{category}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {categorySkills.map(skill => (
+                        <button
+                          key={skill.id}
+                          onClick={() => toggleSkill(skill.name, 'teach')}
+                          className={`px-3 py-1 font-label font-bold text-xs uppercase tracking-wider border-[2px] border-[#1a1a2e] transition-all ${
+                            selectedTeachSkills.includes(skill.name)
+                              ? 'bg-[#00D4FF] text-white shadow-[2px_2px_0px_#1a1a2e]'
+                              : 'bg-white text-[#1a1a2e] hover:bg-[#FFF0F5]'
+                          }`}
+                        >
+                          {skill.name}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )
-            })}
+                )
+              })}
+            </div>
 
-            <div className="border-t border-gray-200 pt-6">
-              <p className="font-bold text-sm text-[#666] mb-3 flex items-center gap-2">
-                <span className="w-3 h-3 bg-[#FF2E97] rounded-full"></span>
+            <div className="border-t-[2px] border-dashed border-[#1a1a2e] pt-6">
+              <p className="font-label font-bold text-[10px] uppercase tracking-widest text-[#999] mb-3 flex items-center gap-2">
+                <span className="w-3 h-3 bg-[#FF2E97] border-[1px] border-[#1a1a2e]"></span>
                 Skills I Want to Learn
               </p>
               {skillCategories.map(category => {
@@ -458,16 +813,16 @@ export default function ProfilePage() {
 
                 return (
                   <div key={category} className="mb-4">
-                    <p className="font-medium text-xs text-[#999] mb-2">{category}</p>
+                    <p className="font-label font-bold text-[10px] text-[#999] uppercase tracking-wider mb-2">{category}</p>
                     <div className="flex flex-wrap gap-2">
                       {categorySkills.map(skill => (
                         <button
                           key={skill.id}
                           onClick={() => toggleSkill(skill.name, 'learn')}
-                          className={`px-4 py-2 rounded-full text-sm font-bold border-2 border-[#1a1a2e] transition-all ${
+                          className={`px-3 py-1 font-label font-bold text-xs uppercase tracking-wider border-[2px] border-[#1a1a2e] transition-all ${
                             selectedLearnSkills.includes(skill.name)
-                              ? 'bg-[#FF2E97] text-white'
-                              : 'bg-white text-[#1a1a2e]'
+                              ? 'bg-[#FF2E97] text-white shadow-[2px_2px_0px_#1a1a2e]'
+                              : 'bg-white text-[#1a1a2e] hover:bg-[#FFF0F5]'
                           }`}
                         >
                           {skill.name}
@@ -483,15 +838,15 @@ export default function ProfilePage() {
           <div className="space-y-6">
             {user.teachSkills && user.teachSkills.length > 0 && (
               <div>
-                <p className="font-bold text-sm text-[#666] mb-3 flex items-center gap-2">
-                  <span className="w-3 h-3 bg-[#00D4FF] rounded-full"></span>
+                <p className="font-label font-bold text-[10px] uppercase tracking-widest text-[#999] mb-3 flex items-center gap-2">
+                  <span className="w-3 h-3 bg-[#00D4FF] border-[1px] border-[#1a1a2e]"></span>
                   Skills I Can Teach
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {user.teachSkills.map((ts: any) => (
                     <span
                       key={ts.id}
-                      className="px-4 py-2 bg-[#00D4FF] text-white rounded-full text-sm font-bold"
+                      className="px-3 py-1 bg-[#00D4FF] text-white font-label font-bold text-xs uppercase tracking-wider border-[2px] border-[#1a1a2e]"
                     >
                       {ts.skill.name}
                     </span>
@@ -502,15 +857,15 @@ export default function ProfilePage() {
 
             {user.learnSkills && user.learnSkills.length > 0 && (
               <div>
-                <p className="font-bold text-sm text-[#666] mb-3 flex items-center gap-2">
-                  <span className="w-3 h-3 bg-[#FF2E97] rounded-full"></span>
+                <p className="font-label font-bold text-[10px] uppercase tracking-widest text-[#999] mb-3 flex items-center gap-2">
+                  <span className="w-3 h-3 bg-[#FF2E97] border-[1px] border-[#1a1a2e]"></span>
                   Skills I Want to Learn
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {user.learnSkills.map((ls: any) => (
                     <span
                       key={ls.id}
-                      className="px-4 py-2 bg-[#FF2E97] text-white rounded-full text-sm font-bold"
+                      className="px-3 py-1 bg-[#FF2E97] text-white font-label font-bold text-xs uppercase tracking-wider border-[2px] border-[#1a1a2e]"
                     >
                       {ls.skill.name}
                     </span>
@@ -521,35 +876,278 @@ export default function ProfilePage() {
 
             {(!user.teachSkills || user.teachSkills.length === 0) &&
              (!user.learnSkills || user.learnSkills.length === 0) && (
-              <p className="text-[#666] text-center py-4">
-                No skills added yet. Click Edit Profile to add your skills!
-              </p>
+              <div className="text-center py-6">
+                <p className="font-body text-[#666] mb-4">No skills added yet</p>
+                <button
+                  onClick={() => setIsEditing(true)}
+                  className="px-6 py-3 bg-[#FF2E97] text-white font-label font-bold text-xs uppercase tracking-wider border-[2px] border-[#1a1a2e] shadow-[4px_4px_0px_#1a1a2e] hover:shadow-[2px_2px_0px_#1a1a2e] hover:translate-x-[2px] hover:translate-y-[2px] transition-all"
+                >
+                  Add Your Skills
+                </button>
+              </div>
             )}
           </div>
         )}
       </div>
 
-      {/* Achievements */}
-      <div className="bg-white rounded-2xl border-3 border-[#1a1a2e] shadow-[6px_6px_0px_#1a1a2e] p-6">
-        <h2 className="text-xl font-black text-[#1a1a2e] mb-6">Achievements</h2>
-        <div className="grid grid-cols-3 gap-4">
-          <div className="bg-[#FFF8F0] rounded-xl p-4 text-center">
-            <Star className="w-8 h-8 mx-auto mb-2 text-[#FF2E97]" />
-            <div className="font-bold text-[#1a1a2e]">Newcomer</div>
-            <div className="text-xs text-[#666]">Joined Seekho</div>
-          </div>
-          <div className="bg-[#FFF8F0] rounded-xl p-4 text-center opacity-50">
-            <Award className="w-8 h-8 mx-auto mb-2 text-[#B8FF00]" />
-            <div className="font-bold text-[#1a1a2e]">First Session</div>
-            <div className="text-xs text-[#666]">Complete a session</div>
-          </div>
-          <div className="bg-[#FFF8F0] rounded-xl p-4 text-center opacity-50">
-            <Flame className="w-8 h-8 mx-auto mb-2 text-[#FF6B35]" />
-            <div className="font-bold text-[#1a1a2e]">On Fire</div>
-            <div className="text-xs text-[#666]">7 day streak</div>
-          </div>
+      {/* Badge Sticker Collection */}
+      <div className="bg-card border-[3px] border-[#1a1a2e] shadow-[6px_6px_0px_#1a1a2e] p-6">
+        <h2 className="font-headline font-black text-xl uppercase tracking-tight mb-6 flex items-center gap-2">
+          <Star className="w-5 h-5 text-[#FFE600]" />
+          Sticker Collection
+        </h2>
+
+        {/* Built-in achievements */}
+        <p className="font-label font-bold text-[10px] uppercase tracking-widest text-[#999] mb-3">Achievements</p>
+        <div className="grid grid-cols-3 sm:grid-cols-4 gap-4 mb-6">
+          {[
+            { icon: Star, label: 'Newcomer', desc: 'Joined Seekho', unlocked: true, color: '#FF2E97', rotation: '-2deg' },
+            { icon: Award, label: 'First Session', desc: 'Complete a session', unlocked: (user.sessionsCompleted || 0) >= 1, color: '#B8FF00', rotation: '1deg' },
+            { icon: Flame, label: 'On Fire', desc: '7 day streak', unlocked: (user.dayStreak || 0) >= 7, color: '#FFE600', rotation: '-1deg' },
+          ].map((achievement, idx) => {
+            const AchIcon = achievement.icon
+            return (
+              <div
+                key={idx}
+                className={`border-[3px] border-[#1a1a2e] p-4 text-center transition-all ${
+                  achievement.unlocked
+                    ? 'bg-[#FFF8F0] shadow-[3px_3px_0px_#1a1a2e]'
+                    : 'bg-gray-50 opacity-40'
+                }`}
+                style={{ transform: `rotate(${achievement.rotation})` }}
+              >
+                <div
+                  className="w-12 h-12 mx-auto mb-2 border-[2px] border-[#1a1a2e] flex items-center justify-center"
+                  style={{ backgroundColor: achievement.unlocked ? achievement.color : '#e0e0e0' }}
+                >
+                  <AchIcon className="w-6 h-6 text-[#1a1a2e]" />
+                </div>
+                <div className="font-headline font-bold text-sm uppercase tracking-tight">{achievement.label}</div>
+                <div className="font-label text-[10px] text-[#999] uppercase">{achievement.desc}</div>
+              </div>
+            )
+          })}
         </div>
+
+        {/* Claimed badge stickers */}
+        <p className="font-label font-bold text-[10px] uppercase tracking-widest text-[#999] mb-3">Earned Badges</p>
+        {claimedBadgeKeys.length === 0 ? (
+          <div className="text-center py-6 bg-[#FFF8F0] border-[2px] border-dashed border-[#1a1a2e]">
+            <p className="font-body text-sm text-[#666]">no badge stickers yet — claim some in the reward shop!</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 sm:grid-cols-4 gap-4">
+            {claimedBadgeKeys.map((key, idx) => {
+              const sticker = getSticker(key)
+              if (!sticker) return null
+              const rotations = ['-2deg', '1deg', '-1deg', '2deg']
+              return (
+                <div
+                  key={key}
+                  className="border-[3px] border-[#1a1a2e] p-3 text-center bg-[#FFF8F0] shadow-[3px_3px_0px_#1a1a2e] transition-all hover:shadow-[5px_5px_0px_#1a1a2e] hover:translate-x-[-1px] hover:translate-y-[-1px]"
+                  style={{ transform: `rotate(${rotations[idx % rotations.length]})` }}
+                >
+                  <div className="w-14 h-14 mx-auto mb-2" dangerouslySetInnerHTML={{ __html: sticker.svg }} />
+                  <div className="font-headline font-bold text-xs uppercase tracking-tight">{sticker.label}</div>
+                </div>
+              )
+            })}
+          </div>
+        )}
       </div>
+
+        </>
+      )}
+
+      {/* Tab Content: Reviews */}
+      {profileTab === 'reviews' && (
+        <div className="bg-card border-[3px] border-[#1a1a2e] shadow-[6px_6px_0px_#FF2E97] p-6 relative">
+          {/* Washi tape decoration */}
+          <div className="absolute -top-3 left-8 w-24 h-6 opacity-70 rotate-[-3deg]" style={{
+            background: 'repeating-linear-gradient(45deg, #FFE600, #FFE600 4px, #FFF0A0 4px, #FFF0A0 8px)'
+          }} />
+
+          <h2 className="font-headline font-black text-xl uppercase tracking-tight mb-6 flex items-center gap-2">
+            <Star className="w-5 h-5 text-[#FFE600]" />
+            Reviews
+          </h2>
+
+          {/* Average Rating Summary */}
+          {totalReviews > 0 && (
+            <div className="flex items-center gap-4 mb-6 p-4 bg-[#FFF8F0] border-[2px] border-dashed border-[#FFE600]">
+              <div className="text-center">
+                <div className="text-4xl font-headline font-black tracking-tight text-[#1a1a2e]">
+                  {averageRating.toFixed(1)}
+                </div>
+                <StarRating rating={Math.round(averageRating)} size="md" />
+              </div>
+              <div className="border-l-[2px] border-dashed border-[#FFE600] pl-4">
+                <span className="px-3 py-1 bg-[#FF2E97] text-white font-label font-bold text-[10px] uppercase border-[2px] border-[#1a1a2e] shadow-[2px_2px_0px_#1a1a2e] rotate-[-2deg] inline-block">
+                  {totalReviews} {totalReviews === 1 ? 'Review' : 'Reviews'}
+                </span>
+                <p className="font-body text-sm text-[#666] mt-2">
+                  {averageRating >= 4.5 ? 'absolute slay bestie!!' :
+                   averageRating >= 3.5 ? 'doing great rn!' :
+                   averageRating >= 2.5 ? 'not bad, keep going!' :
+                   'room to grow bestie'}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Reviews Loading */}
+          {reviewsLoading && (
+            <div className="flex items-center justify-center py-12">
+              <div className="flex items-center gap-1">
+                <div className="w-3 h-3 bg-[#FF2E97] animate-bounce" style={{ animationDelay: '0ms' }} />
+                <div className="w-3 h-3 bg-[#FFE600] animate-bounce" style={{ animationDelay: '150ms' }} />
+                <div className="w-3 h-3 bg-[#B8FF00] animate-bounce" style={{ animationDelay: '300ms' }} />
+              </div>
+            </div>
+          )}
+
+          {/* Empty State */}
+          {!reviewsLoading && totalReviews === 0 && (
+            <div className="text-center py-12">
+              <div className="w-16 h-16 bg-[#FFE600] border-[3px] border-[#1a1a2e] flex items-center justify-center mx-auto mb-4 rotate-[-5deg]">
+                <MessageSquare className="w-8 h-8 text-[#1a1a2e]" />
+              </div>
+              <h3 className="text-xl font-headline font-black uppercase tracking-tight text-[#1a1a2e] mb-2">
+                No Reviews Yet
+              </h3>
+              <p className="font-body text-[#666]">
+                Complete sessions to get reviewed! ur first review is coming bestie
+              </p>
+            </div>
+          )}
+
+          {/* Review Cards */}
+          {!reviewsLoading && reviews.length > 0 && (
+            <div className="space-y-4">
+              {reviews.map((review, idx) => {
+                const rotations = ['-1deg', '0.5deg', '-0.5deg', '1deg', '0deg']
+                const rotation = rotations[idx % rotations.length]
+                return (
+                  <div
+                    key={review.id}
+                    className="bg-[#FFF8F0] border-[3px] border-[#1a1a2e] shadow-[4px_4px_0px_#C8A2FF] p-5 transition-all hover:shadow-[6px_6px_0px_#C8A2FF] hover:translate-x-[-1px] hover:translate-y-[-1px]"
+                    style={{ transform: `rotate(${rotation})` }}
+                  >
+                    <div className="flex items-start justify-between mb-3">
+                      <div className="flex items-center gap-3">
+                        {/* Reviewer avatar */}
+                        <div className="w-10 h-10 bg-gradient-to-br from-[#FF2E97] via-[#C8A2FF] to-[#00D4FF] border-[2px] border-[#1a1a2e] flex items-center justify-center text-white font-headline font-bold text-sm overflow-hidden">
+                          {review.reviewer.avatar?.startsWith('http') ? (
+                            <img src={review.reviewer.avatar} alt={review.reviewer.name || ''} className="w-full h-full object-cover" />
+                          ) : (
+                            review.reviewer.name?.charAt(0) || '?'
+                          )}
+                        </div>
+                        <div>
+                          <span className="font-headline font-bold text-sm uppercase tracking-tight block">
+                            {review.reviewer.name || 'Anonymous'}
+                          </span>
+                          <span className="font-label text-[10px] text-[#999] uppercase tracking-widest">
+                            {review.createdAt ? format(new Date(review.createdAt), 'MMM d, yyyy') : ''}
+                          </span>
+                        </div>
+                      </div>
+                      {/* Rating sticker */}
+                      <div className="px-3 py-1 bg-[#FFE600] font-label font-bold text-[10px] uppercase border-[2px] border-[#1a1a2e] shadow-[2px_2px_0px_#1a1a2e] rotate-[3deg]">
+                        {review.rating}/5
+                      </div>
+                    </div>
+                    <div className="mb-2">
+                      <StarRating rating={review.rating} size="sm" />
+                    </div>
+                    {(review.comment || review.reviewText) && (
+                      <div className="bg-white border-[2px] border-dashed border-[#C8A2FF] p-3 mt-2">
+                        <p className="font-body text-sm text-[#666] italic">
+                          &ldquo;{review.comment || review.reviewText}&rdquo;
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab Content: Blocked Users */}
+      {profileTab === 'blocked' && (
+        <div className="bg-card border-[3px] border-[#1a1a2e] shadow-[6px_6px_0px_#1a1a2e] p-6">
+          <h2 className="font-headline font-black text-xl uppercase tracking-tight mb-6 flex items-center gap-2">
+            <ShieldBan className="w-5 h-5 text-[#999]" />
+            Blocked Users
+          </h2>
+
+          {/* Loading */}
+          {blockedLoading && (
+            <div className="flex items-center justify-center py-12">
+              <div className="flex items-center gap-1">
+                <div className="w-3 h-3 bg-[#FF2E97] animate-bounce" style={{ animationDelay: '0ms' }} />
+                <div className="w-3 h-3 bg-[#00D4FF] animate-bounce" style={{ animationDelay: '150ms' }} />
+                <div className="w-3 h-3 bg-[#B8FF00] animate-bounce" style={{ animationDelay: '300ms' }} />
+              </div>
+            </div>
+          )}
+
+          {/* Empty State */}
+          {!blockedLoading && blockedUsers.length === 0 && (
+            <div className="text-center py-12 bg-[#FFF8F0] border-[2px] border-dashed border-[#1a1a2e]">
+              <div className="w-16 h-16 bg-[#B8FF00] border-[3px] border-[#1a1a2e] flex items-center justify-center mx-auto mb-4 rotate-[3deg]">
+                <UserX className="w-8 h-8 text-[#1a1a2e]" />
+              </div>
+              <h3 className="text-xl font-headline font-black uppercase tracking-tight text-[#1a1a2e] mb-2">
+                No Blocked Users
+              </h3>
+              <p className="font-body text-[#666]">
+                u haven&apos;t blocked anyone. good vibes only!
+              </p>
+            </div>
+          )}
+
+          {/* Blocked Users List */}
+          {!blockedLoading && blockedUsers.length > 0 && (
+            <div className="space-y-3">
+              {blockedUsers.map(blockedUser => (
+                <div
+                  key={blockedUser.id}
+                  className="flex items-center justify-between p-4 bg-[#FFF8F0] border-[2px] border-dashed border-[#1a1a2e]"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 bg-gradient-to-br from-[#999] to-[#ccc] border-[2px] border-[#1a1a2e] flex items-center justify-center text-white font-headline font-bold text-sm overflow-hidden opacity-60">
+                      {blockedUser.avatar?.startsWith('http') ? (
+                        <img src={blockedUser.avatar} alt={blockedUser.name || ''} className="w-full h-full object-cover grayscale" />
+                      ) : (
+                        blockedUser.name?.charAt(0) || '?'
+                      )}
+                    </div>
+                    <div>
+                      <span className="font-headline font-bold text-sm uppercase tracking-tight block text-[#666]">
+                        {blockedUser.name || 'Unknown User'}
+                      </span>
+                      <span className="font-label text-[10px] text-[#999] uppercase tracking-widest flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3" />
+                        Blocked
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => handleUnblock(blockedUser.id)}
+                    className="flex items-center gap-2 px-4 py-2 bg-white text-[#1a1a2e] font-label font-bold text-xs uppercase tracking-wider border-[2px] border-[#1a1a2e] hover:bg-[#B8FF00] hover:shadow-[2px_2px_0px_#1a1a2e] transition-all"
+                  >
+                    <UserX className="w-4 h-4" />
+                    Unblock
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

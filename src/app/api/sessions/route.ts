@@ -1,5 +1,6 @@
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { verifyAuth } from '@/lib/auth'
 import { z } from 'zod'
 import { notifySessionStatusUpdate, notifyNewMatch } from '@/lib/push-notifications'
 
@@ -15,40 +16,36 @@ const createSessionSchema = z.object({
 
 const updateSessionSchema = z.object({
   id: z.string(),
-  status: z.enum(['PENDING', 'CONFIRMED', 'COMPLETED', 'RATING_PENDING', 'CANCELLED']).optional(),
-  karmaEarned: z.number().optional(),
+  status: z.enum(['scheduled', 'confirmed', 'completed', 'rating_pending', 'cancelled']).optional(),
+  auraEarned: z.number().optional(),
+  meetLink: z.string().url().optional(),
 })
 
-// GET - Fetch sessions
-export async function GET(request: Request) {
+// GET - Fetch sessions for the authenticated user
+export async function GET(request: NextRequest) {
   try {
-    const { searchParams } = new URL(request.url)
-    const userId = searchParams.get('userId')
+    const userId = verifyAuth(request)
 
-    let sessions
-    if (userId) {
-      sessions = await db.session.findMany({
-        where: {
-          OR: [
-            { teacherId: userId },
-            { learnerId: userId }
-          ]
-        },
-        include: {
-          teacher: true,
-          learner: true
-        },
-        orderBy: { date: 'desc' }
-      })
-    } else {
-      sessions = await db.session.findMany({
-        include: {
-          teacher: true,
-          learner: true
-        },
-        orderBy: { date: 'desc' }
-      })
+    if (!userId) {
+      return NextResponse.json(
+        { error: 'Unauthorized' },
+        { status: 401 }
+      )
     }
+
+    const sessions = await db.session.findMany({
+      where: {
+        OR: [
+          { teacherId: userId },
+          { learnerId: userId }
+        ]
+      },
+      include: {
+        teacher: true,
+        learner: true
+      },
+      orderBy: { date: 'desc' }
+    })
     
     return NextResponse.json(sessions)
   } catch (error) {
@@ -120,7 +117,7 @@ export async function PUT(request: Request) {
       )
     }
     
-    const { id, status, karmaEarned } = validationResult.data
+    const { id, status, auraEarned, meetLink } = validationResult.data
 
     // Get existing session to check status change
     const existingSession = await db.session.findUnique({
@@ -135,7 +132,8 @@ export async function PUT(request: Request) {
       where: { id },
       data: {
         status,
-        karmaEarned
+        auraEarned,
+        meetLink,
       },
       include: {
         teacher: true,

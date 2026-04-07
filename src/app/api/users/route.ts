@@ -139,18 +139,29 @@ export async function PUT(request: NextRequest) {
   }
 }
 
-// DELETE - Delete a user
-export async function DELETE(request: Request) {
+// DELETE - Delete a user (requires authentication)
+export async function DELETE(request: NextRequest) {
   try {
-    const { searchParams } = new URL(request.url)
-    const userId = searchParams.get('id')
-
+    // Verify authentication
+    const userId = verifyAuth(request)
     if (!userId) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+    
+    const { searchParams } = new URL(request.url)
+    const targetUserId = searchParams.get('id')
+
+    if (!targetUserId) {
       return NextResponse.json({ error: 'User ID required' }, { status: 400 })
     }
 
+    // SECURITY: Only allow users to delete their own account
+    if (targetUserId !== userId) {
+      return NextResponse.json({ error: 'You can only delete your own account' }, { status: 403 })
+    }
+
     await db.user.delete({
-      where: { id: userId }
+      where: { id: targetUserId }
     })
 
     return NextResponse.json({ success: true })

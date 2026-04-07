@@ -6,17 +6,22 @@ export async function POST(request: NextRequest) {
   try {
     const userId = verifyAuth(request);
 
-    const body = await request.json().catch(() => ({}));
-    const { refreshToken } = body;
+    // Read refresh token from httpOnly cookie first, fall back to request body
+    let refreshToken = request.cookies.get('refreshToken')?.value;
 
-    // If refresh token provided, delete it
+    if (!refreshToken) {
+      const body = await request.json().catch(() => ({}));
+      refreshToken = body.refreshToken;
+    }
+
+    // If refresh token provided, delete it from DB
     if (refreshToken) {
       await db.refreshToken.deleteMany({
         where: { token: refreshToken },
       });
     }
 
-    // If authenticated, update user status and delete all their tokens
+    // If authenticated, update user status
     if (userId) {
       await db.user.update({
         where: { id: userId },
@@ -25,15 +30,14 @@ export async function POST(request: NextRequest) {
           lastSeenAt: new Date(),
         },
       });
-
-      // Optionally delete all refresh tokens for this user (logout from all devices)
-      // Uncomment the following to enable:
-      // await db.refreshToken.deleteMany({
-      //   where: { userId },
-      // });
     }
 
-    return NextResponse.json({ success: true });
+    const response = NextResponse.json({ success: true });
+
+    // Clear the refresh token cookie
+    response.cookies.delete('refreshToken');
+
+    return response;
 
   } catch (error) {
     console.error('Logout error:', error);

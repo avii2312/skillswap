@@ -93,7 +93,7 @@ export async function POST(request: NextRequest) {
         name: true,
         avatar: true,
         bio: true,
-        karmaPoints: true,
+        auraPoints: true,
         sessionsCompleted: true,
         dayStreak: true,
         city: true,
@@ -117,11 +117,21 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       user,
       accessToken,
-      refreshToken,
     }, { status: 201 });
+
+    // Set refresh token as httpOnly cookie
+    response.cookies.set('refreshToken', refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 7 * 24 * 60 * 60,
+    });
+
+    return response;
 
   } catch (error) {
     console.error('Registration error:', error);

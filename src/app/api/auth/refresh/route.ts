@@ -9,34 +9,38 @@ import {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { refreshToken } = body;
+    // Read refresh token from httpOnly cookie first, fall back to request body (for mobile clients)
+    let refreshToken = request.cookies.get('refreshToken')?.value;
+
+    if (!refreshToken) {
+      const body = await request.json().catch(() => ({}));
+      refreshToken = body.refreshToken;
+    }
 
     if (!refreshToken) {
       return NextResponse.json(
-        { error: 'Refresh token is required' },
+        { error: 'Refresh token is required', code: 'AUTH_REQUIRED' },
         { status: 400 }
       );
     }
 
-    // Verify refresh token
+    // Verify refresh token JWT
     const payload = verifyRefreshToken(refreshToken);
     if (!payload) {
       return NextResponse.json(
-        { error: 'Invalid or expired refresh token' },
+        { error: 'Invalid or expired refresh token', code: 'AUTH_REQUIRED' },
         { status: 401 }
       );
     }
 
-    // Check if token exists in database and is not expired
-    const storedToken = await db.refreshToken.findUnique({
-      where: { token: refreshToken },
-      include: { user: true },
+    // Check if token exists in database
+    const storedToken = await db.refreshToken.findFirst({
+      where: { token: refreshToken, userId: payload.userId },
     });
 
     if (!storedToken) {
       return NextResponse.json(
-        { error: 'Refresh token not found' },
+        { error: 'Refresh token not found', code: 'AUTH_REQUIRED' },
         { status: 401 }
       );
     }
@@ -47,7 +51,7 @@ export async function POST(request: NextRequest) {
         where: { id: storedToken.id },
       });
       return NextResponse.json(
-        { error: 'Refresh token has expired' },
+        { error: 'Refresh token has expired', code: 'AUTH_REQUIRED' },
         { status: 401 }
       );
     }
@@ -61,7 +65,7 @@ export async function POST(request: NextRequest) {
     const newAccessToken = generateAccessToken(storedToken.userId);
     const newRefreshToken = generateRefreshToken(storedToken.userId);
 
-    // Store new refresh token
+    // Store new refresh token in database
     await db.refreshToken.create({
       data: {
         token: newRefreshToken,
@@ -70,15 +74,25 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       accessToken: newAccessToken,
-      refreshToken: newRefreshToken,
     });
+
+    // Set new refresh token as httpOnly cookie
+    response.cookies.set('refreshToken', newRefreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 7 * 24 * 60 * 60,
+    });
+
+    return response;
 
   } catch (error) {
     console.error('Token refresh error:', error);
     return NextResponse.json(
-      { error: 'Internal server error' },
+      { error: 'Internal server error', code: 'INTERNAL_ERROR' },
       { status: 500 }
     );
   }

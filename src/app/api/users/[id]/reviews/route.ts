@@ -12,44 +12,19 @@ export async function GET(
     const reviews = await db.sessionReview.findMany({
       where: { revieweeId: userId },
       include: {
-        reviewer: {
-          select: {
-            id: true,
-            name: true,
-            avatar: true,
-          },
-        },
-        session: {
-          select: {
-            id: true,
-            skillTaught: true,
-            skillLearned: true,
-            date: true,
-          },
-        },
+        reviewer: true,
       },
-      orderBy: { createdAt: 'desc' },
     })
 
-    // Calculate average ratings
+    // Calculate average rating
     const avgOverall = reviews.length > 0
-      ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
+      ? reviews.reduce((sum: number, r: any) => sum + r.rating, 0) / reviews.length
       : 0
-
-    const avgTeacherRating = reviews.filter(r => r.teacherRating).length > 0
-      ? reviews.filter(r => r.teacherRating).reduce((sum, r) => sum + (r.teacherRating || 0), 0) / reviews.filter(r => r.teacherRating).length
-      : null
-
-    const avgLearnerRating = reviews.filter(r => r.learnerRating).length > 0
-      ? reviews.filter(r => r.learnerRating).reduce((sum, r) => sum + (r.learnerRating || 0), 0) / reviews.filter(r => r.learnerRating).length
-      : null
 
     return NextResponse.json({
       reviews,
       statistics: {
-        averageRating: avgOverall,
-        averageTeacherRating: avgTeacherRating,
-        averageLearnerRating: avgLearnerRating,
+        averageRating: Math.round(avgOverall * 10) / 10,
         totalReviews: reviews.length,
       },
     })

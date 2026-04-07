@@ -1,14 +1,28 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { verifyAuth } from '@/lib/auth'
+import { NextRequest } from 'next/server'
 
-// GET - Fetch rewards
-export async function GET() {
+// GET - Fetch rewards, or claimed reward IDs if ?mine=true
+export async function GET(request: NextRequest) {
   try {
+    const { searchParams } = new URL(request.url)
+    const mine = searchParams.get('mine')
+
+    if (mine === 'true') {
+      const userId = verifyAuth(request)
+      if (!userId) {
+        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+      }
+      const claims = await db.rewardClaim.findMany({ where: { userId } })
+      return NextResponse.json({ claimedRewardIds: claims.map((c: any) => c.rewardId) })
+    }
+
     const rewards = await db.reward.findMany({
       where: { available: true },
       orderBy: { cost: 'asc' }
     })
-    
+
     return NextResponse.json(rewards)
   } catch (error) {
     console.error('Error fetching rewards:', error)
@@ -17,15 +31,21 @@ export async function GET() {
 }
 
 // POST - Claim a reward
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
+    // SECURITY: Get userId from auth token, not from request body
+    const userId = verifyAuth(request)
+    if (!userId) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+    
     const body = await request.json()
-    const { userId, rewardId } = body
+    const { rewardId } = body
 
     // Validate input
-    if (!userId || !rewardId) {
+    if (!rewardId) {
       return NextResponse.json(
-        { error: 'Missing required fields: userId and rewardId are required' },
+        { error: 'Missing required field: rewardId is required' },
         { status: 400 }
       )
     }
@@ -52,9 +72,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 })
     }
 
-    // Check if user has enough karma
-    if (user.karmaPoints < reward.cost) {
-      return NextResponse.json({ error: 'Not enough karma points' }, { status: 400 })
+    // Check if user has enough aura
+    if (user.auraPoints < reward.cost) {
+      return NextResponse.json({ error: 'Not enough aura points', code: 'INSUFFICIENT_AURA' }, { status: 400 })
     }
 
     // Check if user already claimed this reward
@@ -72,7 +92,7 @@ export async function POST(request: Request) {
       )
     }
 
-    // Create the claim and update user karma in transaction
+    // Create the claim and update user aura in transaction
     await db.$transaction([
       db.rewardClaim.create({
         data: {
@@ -83,7 +103,7 @@ export async function POST(request: Request) {
       db.user.update({
         where: { id: userId },
         data: {
-          karmaPoints: user.karmaPoints - reward.cost
+          auraPoints: user.auraPoints - reward.cost
         }
       })
     ])

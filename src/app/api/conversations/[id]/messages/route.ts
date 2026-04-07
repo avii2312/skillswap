@@ -28,8 +28,9 @@ export async function GET(
     const { id: conversationId } = await params;
     const { searchParams } = new URL(request.url);
     const page = parseInt(searchParams.get('page') || '1');
-    const limit = parseInt(searchParams.get('limit') || '50');
-    const before = searchParams.get('before'); // For infinite scroll (cursor-based)
+    const limit = Math.min(parseInt(searchParams.get('limit') || '50'), 100);
+    const cursor = searchParams.get('cursor'); // Message ID cursor for pagination
+    const before = searchParams.get('before'); // Timestamp-based cursor (legacy)
 
     // Verify conversation exists and user is part of it
     const conversation = await db.conversation.findUnique({
@@ -50,12 +51,20 @@ export async function GET(
       );
     }
 
-    // Build query
+    // Build query — supports cursor (message ID), before (timestamp), or page-based
     const whereCondition: any = { conversationId };
 
-    if (before) {
+    if (cursor) {
+      // Cursor-based: fetch the cursor message to get its createdAt
+      const cursorMsgs = await db.message.findMany({ where: { id: cursor }, take: 1 });
+      if (cursorMsgs.length > 0) {
+        whereCondition.createdAt = { lt: new Date(cursorMsgs[0].createdAt) };
+      }
+    } else if (before) {
       whereCondition.createdAt = { lt: new Date(before) };
     }
+
+    const useCursor = !!(cursor || before);
 
     // Get messages
     const messages = await db.message.findMany({
@@ -71,7 +80,7 @@ export async function GET(
       },
       orderBy: { createdAt: 'desc' },
       take: limit,
-      skip: before ? 0 : (page - 1) * limit,
+      skip: useCursor ? 0 : (page - 1) * limit,
     });
 
     // Mark messages as read
@@ -95,6 +104,11 @@ export async function GET(
     // Reverse to get chronological order
     const chronologicalMessages = messages.reverse();
 
+    // Next cursor is the oldest message ID in the batch (first after reverse)
+    const nextCursor = messages.length === limit && messages.length > 0
+      ? messages[messages.length - 1].id
+      : null;
+
     return NextResponse.json({
       messages: chronologicalMessages,
       pagination: {
@@ -102,6 +116,7 @@ export async function GET(
         limit,
         total,
         hasMore: messages.length === limit,
+        nextCursor,
       },
     });
 

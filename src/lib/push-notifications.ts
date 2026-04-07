@@ -135,7 +135,7 @@ export type NotificationType =
   | 'NEW_MESSAGE'
   | 'SESSION_REMINDER'
   | 'SESSION_STATUS_UPDATE'
-  | 'KARM_A_EARNED'
+  | 'AURA_EARNED'
 
 interface CreateNotificationParams {
   userId: string
@@ -264,20 +264,20 @@ export async function notifySessionStatusUpdate(
   })
 }
 
-export async function notifyKarmaEarned(
+export async function notifyAuraEarned(
   userId: string,
-  karmaAmount: number,
+  auraAmount: number,
   reason: string
 ) {
-  const title = 'Karma Earned!'
-  const body = `You earned ${karmaAmount} karma points for ${reason}`
+  const title = 'Aura Earned!'
+  const body = `You earned ${auraAmount} aura points for ${reason}`
 
   await createInAppNotification({
     userId,
-    type: 'KARM_A_EARNED',
+    type: 'AURA_EARNED',
     title,
     body,
-    data: { karmaAmount: karmaAmount.toString(), reason },
+    data: { auraAmount: auraAmount.toString(), reason },
     link: '/profile',
   })
 }
